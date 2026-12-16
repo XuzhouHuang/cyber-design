@@ -73,6 +73,8 @@ struct Firework {
 Firework fw[N_FW];
 float fwNext = 0.5f;   // seconds until the next launch
 uint32_t fwLaunches = 0;   // counted, for the tests
+float fwLastX = 0.0f, fwLastY = 0.0f;   // the last one's aim, for the tests
+float fwPrevX[2] = {-99, -99}, fwPrevY[2] = {-99, -99};   // last aim on each side
 // slow: a 1 s climb, a burst that opens over ~1.5 s and hangs for 3.4 s
 const float FW_CLIMB = 1.0f, FW_LIFE = 3.4f, FW_DRAG = 0.85f, FW_GRAV = 6.0f;
 uint8_t fwSide = 0;    // the side the last one went up on
@@ -271,9 +273,23 @@ void drawGift(const Gift& G, const RGB& box, const RGB& rib, int a) {
 void launch(Firework& F, bool left) {
   F.state = 1; F.t = 0.0f;
   fwLaunches++;
-  F.x = left ? 58.0f + frand() * 20.0f : 162.0f + frand() * 20.0f;
+  // anywhere in a wide patch of sky on that side, low or high, but never
+  // within 30 px of where the last one on that side went off
+  const int s = left ? 0 : 1;
+  float bestD = -1.0f, bx = left ? 40.0f : 200.0f, by = 80.0f;   // a safe spot if none fits
+  for (int tries = 0; tries < 32 && bestD < 30.0f * 30.0f; tries++) {
+    const float x = left ? 32.0f + frand() * 64.0f : 144.0f + frand() * 64.0f;
+    const float y = 34.0f + frand() * 58.0f;
+    // and never over the star: a burst is ~40 px across its radius, the star ~17
+    const float sx = x - CX, sy = y - (BASE_Y - TREE_H - 5);
+    if (sx * sx + sy * sy < 58.0f * 58.0f) continue;
+    const float dx = x - fwPrevX[s], dy = y - fwPrevY[s], d = dx * dx + dy * dy;
+    if (d > bestD) { bestD = d; bx = x; by = y; }     // keep the farthest
+  }
+  F.x = bx; F.by = by;
+  fwPrevX[s] = F.x; fwPrevY[s] = F.by;
   F.y = 135.0f;
-  F.by = 52.0f + frand() * 20.0f;
+  fwLastX = F.x; fwLastY = F.by;
   F.ci = (uint8_t)(esp_random() % 4);
   F.ci2 = (esp_random() % 3 == 0) ? (uint8_t)((F.ci + 1 + esp_random() % 3) % 4) : F.ci;
 }
@@ -419,6 +435,7 @@ int treeFwActive(int side) {
   return n;
 }
 uint32_t treeFwLaunches() { return fwLaunches; }
+void treeFwLastBurst(float& x, float& y) { x = fwLastX; y = fwLastY; }
 uint8_t treeTheme() { return theme; }
 const char* treeThemeName(uint8_t t) { return THEMES[t < TT_COUNT ? t : TT_MULTI].name; }
 
