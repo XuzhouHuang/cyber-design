@@ -44,7 +44,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
-const int N_FW = 4, N_SPARK = 240;        // fireworks at once, sparks in each
+const int N_FW = 2, N_SPARK = 400;   // one per side at most        // fireworks at once, sparks in each
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -67,15 +67,19 @@ struct Firework {
 };
 Firework fw[N_FW];
 float fwNext = 0.5f;   // seconds until the next launch
-const float FW_CLIMB = 0.6f, FW_LIFE = 2.0f, FW_DRAG = 1.4f, FW_GRAV = 14.0f;
+uint32_t fwLaunches = 0;   // counted, for the tests
+// slow: a 1 s climb, a burst that opens over ~1.5 s and hangs for 3.4 s
+const float FW_CLIMB = 1.0f, FW_LIFE = 3.4f, FW_DRAG = 0.85f, FW_GRAV = 6.0f;
+uint8_t fwSide = 0;    // the side the last one went up on
 
 // Gifts: a box drawn face-on with a lid band, a darker side and a ribbon cross
 // with a bow, bottom-aligned on the floor.
-struct Gift { int16_t x, y, w, h; uint8_t ci; };
-const Gift GIFTS[] = {
-  { 16, 236, 24, 22, 0 }, { 40, 236, 18, 14, 1 },     // left
-  { 184, 236, 22, 20, 2 }, { 206, 236, 16, 11, 3 },   // right
-  { 128, 236, 16, 11, 4 },                            // in front of the trunk
+// pat: the wrapping paper - 0 plain, 1 dots, 2 diagonal stripes
+struct Gift { int16_t x, y, w, h; uint8_t ci, pat; };
+const Gift GIFTS[] = {                                // back to front
+  { 15, 233, 26, 22, 0, 1 }, { 43, 235, 19, 14, 1, 2 },     // left
+  { 182, 233, 25, 21, 2, 2 }, { 209, 235, 16, 12, 3, 1 },   // right
+  { 124, 236, 17, 11, 4, 0 },                               // in front of the trunk
 };
 const int N_GIFT = sizeof(GIFTS) / sizeof(GIFTS[0]);
 
@@ -131,16 +135,16 @@ inline void addPx(int x, int y, float r, float g, float b) {
   if (r5 | g6 | b5) px_add(x, y, r5, g6, b5);
 }
 
-// a bulb: a soft disc about 10 px across, flat in the middle and falling off
+// a bulb: a soft disc about 7 px across, flat in the middle and falling off
 // over its outer 2 px. Dim (far-side) bulbs only get the middle 5x5: nobody
 // sees their rim, and it halves the cost of the strings.
-const int BULB_R = 5;
+const int BULB_R = 4;
 float bulbW[2 * BULB_R + 1][2 * BULB_R + 1];
 void bulbInit() {
   for (int j = -BULB_R; j <= BULB_R; j++)
     for (int i = -BULB_R; i <= BULB_R; i++) {
       const float d = sqrtf((float)(i * i + j * j));
-      float w = d <= 3.5f ? 1.0f - 0.08f * d : 0.72f * (5.5f - d) / 2.0f;
+      float w = d <= 2.0f ? 1.0f - 0.1f * d : 0.8f * (3.8f - d) / 1.8f;
       bulbW[j + BULB_R][i + BULB_R] = w > 0.0f ? w : 0.0f;
     }
 }
@@ -172,27 +176,96 @@ inline uint16_t col565(const RGB& c, float k) {
   return rgb565(r > 255 ? 255 : (int)r, g > 255 ? 255 : (int)g, b > 255 ? 255 : (int)b);
 }
 
-// one gift, solid; a: 0..32 fade-in
+// One gift, solid; a: 0..32 fade-in. Seen from a little above and from the
+// middle of the screen, so a box left of the trunk shows its top and its
+// right-hand side, one on the right its top and its left-hand side. The light
+// is the tree: the face towards it is the lit one.
+inline void gpx(int x, int y, const RGB& c, float k, int a) { px_blend(x, y, col565(c, k), a); }
+
 void drawGift(const Gift& G, const RGB& box, const RGB& rib, int a) {
   if (a <= 0) return;
-  const int lid = G.h / 4 < 2 ? 2 : G.h / 4, side = G.w / 6 < 2 ? 2 : G.w / 6;
-  const int top = G.y - G.h;                                  // G.y is the floor
-  fb_rect_a(G.x, top, G.w, G.h, col565(box, 0.85f), a);                         // front
-  fb_rect_a(G.x + G.w - side, top, side, G.h, col565(box, 0.55f), a);           // side, in shadow
-  fb_rect_a(G.x - 1, top, G.w + 2, lid, col565(box, 1.10f), a);                 // lid, lit
-  const int rx = G.x + (G.w - side) / 2 - 1;
-  fb_rect_a(rx, top, 3, G.h, col565(rib, 1.0f), a);                             // ribbon, down
-  fb_rect_a(G.x, top + lid + (G.h - lid) / 2 - 1, G.w - side, 2, col565(rib, 0.9f), a);  // and across
-  const uint16_t bc = col565(rib, 1.15f);                                       // the bow
-  for (int d = 1; d <= 3; d++) {
-    px_blend(rx + 1 - d, top - 1 - (d > 1), bc, a); px_blend(rx + 1 + d, top - 1 - (d > 1), bc, a);
+  const bool leftOfTree = G.x + G.w / 2 < CX;
+  const int sx = leftOfTree ? 1 : -1;               // the way the top and side lean
+  const int d = G.w / 6 < 3 ? 3 : G.w / 6;          // depth of the top and the side
+  const int top = G.y - G.h;                        // G.y is the floor
+  const int lid = G.h / 5 < 3 ? 3 : G.h / 5;
+  const int rw = G.w / 7 < 2 ? 2 : G.w / 7;         // ribbon width
+  const int rx = G.x + (G.w - rw) / 2;              // ribbon, down the front
+  const int ry = top + lid + (G.h - lid) / 2 - rw / 2;   // and across it
+  const RGB pale = mixRGB(box, {255, 255, 255}, 0.45f);  // the paper's print
+
+  // the shadow it casts on the floor, away from the tree
+  for (int j = 0; j < 3; j++)
+    for (int i = -1; i < G.w + d + 2; i++)
+      px_blend(leftOfTree ? G.x - 2 - j + i : G.x - d - 1 + j + i, G.y + j, 0, a * (3 - j) / 6);
+
+  // the side face: in shadow, leaning back by d
+  const int sideX = leftOfTree ? G.x + G.w : G.x - 1;
+  for (int i = 0; i < d; i++) {
+    const int x = sideX + sx * i;
+    for (int y = top - i; y < G.y - i; y++) {
+      const bool onRib = (y + i >= ry && y + i < ry + rw);
+      const bool lidRow = (y + i < top + lid);
+      gpx(x, y, onRib ? rib : box, onRib ? 0.55f : (lidRow ? 0.62f : 0.48f - 0.012f * (y + i - top)), a);
+    }
   }
-  px_blend(rx + 1, top - 1, bc, a); px_blend(rx - 2, top - 3, bc, a); px_blend(rx + 4, top - 3, bc, a);
+  // the top face (the lid's top): lit, leaning back by d
+  for (int j = 0; j < d; j++) {
+    const int y = top - 1 - j, x0 = G.x + sx * (j + 1);
+    for (int i = 0; i < G.w; i++) {
+      // the ribbon crosses the top both ways
+      const bool onRib = (i >= rx - G.x && i < rx - G.x + rw) || (j == d / 2);
+      gpx(x0 + i, y, onRib ? rib : box, onRib ? 1.05f : 1.12f, a);
+    }
+  }
+  // the front: lit from above, darkening to the floor; the paper's print on it
+  for (int y = top; y < G.y; y++) {
+    const float shade = (y < top + lid) ? 1.0f : 0.92f - 0.30f * (float)(y - top - lid) / (G.h - lid);
+    for (int x = G.x; x < G.x + G.w; x++) {
+      const int u = x - G.x, v = y - top;
+      bool print = false;
+      if (G.pat == 1) print = ((u + (v / 4) * 2) % 4 == 1) && (v % 4 == 1);
+      else if (G.pat == 2) print = ((u + v) % 6) < 2;
+      // lit side towards the tree, a touch darker away from it
+      const float lr = 1.0f + 0.10f * (leftOfTree ? (float)u / G.w - 0.5f : 0.5f - (float)u / G.w);
+      gpx(x, y, print ? pale : box, shade * lr * (print ? 0.9f : 1.0f), a);
+    }
+  }
+  // the lid: one px wider each side, with a dark line under its lip
+  for (int x = G.x - 1; x <= G.x + G.w; x++) {
+    gpx(x, top, box, 1.18f, a);                     // the lit front edge
+    gpx(x, top + lid, box, 0.45f, a);               // the lip's shadow
+  }
+  for (int y = top; y < top + lid; y++) { gpx(G.x - 1, y, box, 0.95f, a); gpx(G.x + G.w, y, box, 0.85f, a); }
+  // the ribbon on the front, with a highlight down one edge
+  for (int y = top; y < G.y; y++)
+    for (int i = 0; i < rw; i++) gpx(rx + i, y, rib, i == 0 ? 1.25f : 0.95f, a);
+  for (int x = G.x; x < G.x + G.w; x++)
+    for (int i = 0; i < rw; i++) if (x < rx || x >= rx + rw) gpx(x, ry + i, rib, i == 0 ? 1.15f : 0.85f, a);
+  // the bow, on top: two loops either side of the knot, and two tails
+  const int bx = rx + rw / 2 + sx * (d / 2), by = top - 1 - d / 2;
+  const int L = G.w / 5 < 3 ? 3 : G.w / 5;          // loop size
+  for (int side = -1; side <= 1; side += 2)
+    for (int j = -L / 2 - 1; j <= L / 2; j++)
+      for (int i = 1; i <= L; i++) {
+        // a loop: an ellipse leaning up and out, hollow in the middle
+        const float fx = (i - L * 0.5f) / (L * 0.5f), fy = (j + 0.5f) / (L * 0.5f + 0.5f);
+        const float r2 = fx * fx + fy * fy;
+        if (r2 > 1.0f) continue;
+        const float k = r2 > 0.35f ? (j < 0 ? 1.25f : 0.95f) : 0.6f;
+        gpx(bx + side * i, by + j - i / 2, rib, k, a);
+      }
+  for (int t = 1; t <= L; t++) {                    // the tails, falling down the front
+    gpx(bx - t / 2 - 1, by + t, rib, 0.9f, a);
+    gpx(bx + t / 2 + 1, by + t, rib, 0.9f, a);
+  }
+  gpx(bx, by, rib, 1.3f, a); gpx(bx + 1, by, rib, 1.1f, a);   // the knot
+  gpx(bx, by + 1, rib, 1.0f, a); gpx(bx + 1, by + 1, rib, 0.9f, a);
 }
 
-void launch(Firework& F) {
+void launch(Firework& F, bool left) {
   F.state = 1; F.t = 0.0f;
-  const bool left = esp_random() & 1;
+  fwLaunches++;
   F.x = left ? 58.0f + frand() * 20.0f : 162.0f + frand() * 20.0f;
   F.y = 135.0f;
   F.by = 52.0f + frand() * 20.0f;
@@ -207,7 +280,7 @@ void burst(Firework& F) {
     // disc they end up on (sqrt: as many per unit of area at the rim as at
     // the middle), so the burst is a full ball ~54 px across its radius
     const float ang = frand() * 6.2832f;
-    const float v = 75.0f * sqrtf(0.04f + 0.96f * frand());
+    const float v = 46.0f * sqrtf(frand());   // v / drag: ~54 px out
     F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
   }
 }
@@ -288,9 +361,21 @@ void treeStep(float dt) {
   if (treeGrowth() >= 1.0f) {
     fwNext -= dt;
     if (fwNext <= 0.0f) {
-      for (int i = 0; i < N_FW; i++)
-        if (fw[i].state == 0) { launch(fw[i]); break; }
-      fwNext = 0.45f + frand() * 0.8f;
+      // the other side from last time, or this side again if that one still
+      // has a burst hanging there; none if both are busy (try again shortly)
+      int side = -1;
+      if (treeFwActive(fwSide ^ 1) == 0) side = fwSide ^ 1;
+      else if (treeFwActive(fwSide) == 0) side = fwSide;
+      Firework* F = nullptr;
+      for (int i = 0; i < N_FW && side >= 0; i++)
+        if (fw[i].state == 0) { F = &fw[i]; break; }
+      if (F) {
+        launch(*F, side == 0);
+        fwSide = (uint8_t)side;
+        fwNext = 2.0f + frand() * 1.6f;
+      } else {
+        fwNext = 0.3f;
+      }
     }
   }
   const float drag = expf(-FW_DRAG * dt);
@@ -322,6 +407,13 @@ void treeStep(float dt) {
 void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; autoT = 0.0f; }
 void treeSetAuto(bool on) { autoOn = on; autoT = 0.0f; }
 bool treeAuto() { return autoOn; }
+int treeFwActive(int side) {
+  int n = 0;
+  for (int i = 0; i < N_FW; i++)
+    if (fw[i].state && ((fw[i].x >= CX) == (side == 1))) n++;
+  return n;
+}
+uint32_t treeFwLaunches() { return fwLaunches; }
 uint8_t treeTheme() { return theme; }
 const char* treeThemeName(uint8_t t) { return THEMES[t < TT_COUNT ? t : TT_MULTI].name; }
 
@@ -365,9 +457,10 @@ void treeDraw() {
       }
     } else if (F.state == 2) {
       const float life = 1.0f - F.t / FW_LIFE;
-      const float k0 = (0.35f + 0.65f * life * life) * life * 1.9f;
-      if (F.t < 0.15f) {                             // the flash as it bursts
-        const float fk = 1.0f - F.t / 0.15f;
+      // full for the first two thirds of its life, then fading out
+      const float k0 = 1.7f * (life < 0.35f ? life / 0.35f : 1.0f) * (0.75f + 0.25f * life);
+      if (F.t < 0.18f) {                             // the flash as it bursts
+        const float fk = 1.0f - F.t / 0.18f;
         const int bx = (int)F.x, by = (int)F.by;
         for (int dy = -2; dy <= 2; dy++)
           for (int dx = -2; dx <= 2; dx++) {

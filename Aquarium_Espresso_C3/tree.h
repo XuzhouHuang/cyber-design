@@ -20,6 +20,11 @@ uint8_t     treeTheme();
 // default; treeSetTheme() restarts the 15 s, it does not turn auto off.
 void        treeSetAuto(bool on);
 bool        treeAuto();
+
+// for the host tests: fireworks in the air on one side of the tree (0 left,
+// 1 right), and how many have gone up since treeInit()
+int         treeFwActive(int side);
+uint32_t    treeFwLaunches();
 const char* treeThemeName(uint8_t t);      // "MULTI" / "ICE" / "GOLD"
 int         treeThemeParse(const char* s); // case-insensitive; -1 if unknown
 float       treeGrowth();                  // 0..1
