@@ -26,6 +26,23 @@ namespace VIEW {
   static const int   W = 240, H = 240;
 }
 
+// Size of every fish on screen, x its sprite: body length (the spine's bone
+// spacing), body height (the rows of the strip renderer), and the eye and fins
+// that hang off them. The spacing the fish keep, from each other and from the
+// glass, and the radius they turn on scale with it, so a bigger fish behaves
+// like the same fish seen closer rather than one crammed into the same gaps.
+// Water haze still follows the true depth (Fish::sf), not this.
+// The S3 build (晶渔, 1.3" panel) draws them bigger. Override with
+// -DFISH_SCALE_CFG=<x>.
+#ifndef FISH_SCALE_CFG
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#define FISH_SCALE_CFG 1.7f
+#else
+#define FISH_SCALE_CFG 1.0f
+#endif
+#endif
+static constexpr float FISH_SCALE = FISH_SCALE_CFG;
+
 struct DepthEv {
   uint8_t mode;          // 0 idle, 1 event
   float t, dur;
@@ -251,10 +268,18 @@ static const float TGC_LO = 100.0f, TGC_HI = 175.0f;
 // C3 build: the stocking is cut down for speed - every fish costs simulation
 // and drawing time, and the C3 has neither to spare. The S3 build has
 // 10 / 5 / 5 / 3 / 3 / 2.
+// The S3 build (晶渔) draws the fish at FISH_SCALE 1.7, and 16 of them that
+// size crowd the tank: each group is trimmed instead, so every kind still
+// comes and only the numbers drop - 4 / 2 / 2 / 1 / 1 / 1, 11 fish.
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+static const int N_NEON = 4;
+static const int N_MATE = 2;           // the ones that share the neons' boot
+static const int N_PLACE4 = 1, N_PLACE5 = 1;
+#else
 static const int N_NEON = 5;
 static const int N_MATE = 3;           // the three that share the neons' boot
 static const int N_PLACE4 = 2, N_PLACE5 = 1;
-static const int N_FISH = N_NEON + N_MATE + 5 + N_PLACE4 + N_PLACE5;
+#endif
 
 // How many copies of the picture on the SD card join the tank, when there is
 // one. More than one reads as a shoal of the same drawing, which is exactly
@@ -264,7 +289,12 @@ static const int N_FISH = N_NEON + N_MATE + 5 + N_PLACE4 + N_PLACE5;
 // three), so the tank stays the density it was designed at.
 static const int CARD_MIN = 1, CARD_MAX = 3;
 static const int N_GUPPY = 8;                  // 2+2+2+1+1 across the strains
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+static const int N_GUPPY_A = 2, N_GUPPY_B = 1; // the two places they are split into
+#else
 static const int N_GUPPY_A = 3, N_GUPPY_B = 2; // the two places they are split into
+#endif
+static const int N_FISH = N_NEON + N_MATE + N_GUPPY_A + N_GUPPY_B + N_PLACE4 + N_PLACE5;
 
 // How quickly the card's face catches up with the direction it is travelling.
 // This is only there to take the jitter out of the heading - it is not what

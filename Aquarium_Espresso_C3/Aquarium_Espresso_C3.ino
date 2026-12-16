@@ -55,6 +55,16 @@ extern uint32_t tRestore[2], tSeg[2], tExtra[2];
 static LGFX tft;
 static Sim  sim;
 
+// The sea angel (clione.cpp) is a resident, not a visitor: always in the
+// tank. The S3 build (晶渔) leaves it out by request; the C3 keeps it.
+#ifndef SHOW_CLIONE
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#define SHOW_CLIONE 0
+#else
+#define SHOW_CLIONE 1
+#endif
+#endif
+
 #define PERF_LOG 0     // 1: print frame timings every 5 s
 #define FB_DUMP 0      // debug: DUMP sends the last frame over serial, BENCH times drawing
                        // one frame 30 times over, REC <n> streams the next n frames at a
@@ -339,9 +349,16 @@ static void pusher(void*) {
 // border around the cube is what gives the trick away. Forcing those rows and
 // columns to black keeps every lit pixel inside the prism footprint - 220x220
 // instead of 240x240 - at the cost of one memset pass over the border.
+// The S3 build's 1.3" panel lights only ~23.4 mm across - narrower than the
+// cube - so no rim sticks out and the whole 240x240 stays lit.
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+static const int MASK_INSET = 0;
+#else
 static const int MASK_INSET = 10;    // (240 - 220) / 2
+#endif
 
 static void maskBorder() {
+  if (MASK_INSET == 0) return;
   const size_t rowBytes = (size_t)FB_W * sizeof(uint16_t);
   for (int y = 0; y < MASK_INSET; y++)
     memset(FB + (size_t)y * FB_W, 0, rowBytes);
@@ -386,7 +403,9 @@ void setup() {
 
   bubblesInit();
   plantsInit();                // the floor bed: procedural, not a photo
+#if SHOW_CLIONE
   clioneInit();                // the sea angel: eight baked frames, no spine
+#endif
   crittersInit();              // the shrimp and the crab, on the bed
   visitorsInit();              // the seahorse and the octopus: they come and go
 
@@ -467,7 +486,9 @@ void loop() {
 
   // The whole frame is out, so FB is ours again. The sea angel goes down first:
   // it drifts through the far water, behind every fish and in front of the bed.
+#if SHOW_CLIONE
   clioneDraw();
+#endif
 
   // Then the bed's own tenants: they stand on the blades, so they go over them,
   // but they are below every fish and the fish pass in front.
@@ -503,7 +524,9 @@ void loop() {
   }
   bubblesStep(dt);
   plantsStep(dt);
+#if SHOW_CLIONE
   clioneStep(dt);
+#endif
   crittersStep(dt);
   visitorsStep(dt);
   stepSim(sim, dt);

@@ -251,7 +251,9 @@ static void prepFish(FishPrep& P, const Rig& rig, const Fish& f, float sY, float
 // segment to reach it, and the overreach only fills what is still empty.
 // A window around the fish, a bit per pixel, cleared for each fish drawn;
 // anything outside it (never, at these sizes) is simply drawn as before.
-static const int MASK_W = 128, MASK_H = 96;
+// 1.18 px a sprite row covers, before FISH_SCALE
+static const int32_t ROW_WIN_I = (int32_t)(77332 * FISH_SCALE);
+static const int MASK_W = (((int)(128 * FISH_SCALE) + 7) / 8) * 8, MASK_H = (int)(96 * FISH_SCALE);
 static uint8_t gMask[MASK_H][MASK_W / 8];
 static int gMaskX0 = 0, gMaskY0 = 0;
 
@@ -385,12 +387,12 @@ static void IRAM_ATTR drawSegment(const Rig& rig, const Fish& f, const FishPrep&
     for (int r = 0; r < H; r++) {
       const int32_t v = P.rowI[r] + (rip ? (int32_t)(((int64_t)ripAI * P.ripQ[r]) >> 15) : 0);
       dyvTopI[r] = v;
-      dyvBotI[r] = v + 77332;                    // + 1.18 px
+      dyvBotI[r] = v + ROW_WIN_I;                    // + 1.18 px
       if (v < lo) lo = v;
       if (v > hi) hi = v;
     }
     dyLoI = lo;
-    dyHiI = hi + 77332;                          // + 1.18 px
+    dyHiI = hi + ROW_WIN_I;                          // + 1.18 px
   }
 
   // local y extent, after the wave, the fin opening and mirroring
@@ -648,7 +650,7 @@ static void IRAM_ATTR drawSail(const Rig& rig, const Fish& f, float sY, float sf
   };
 
   const float lg = fishLight((int)(f.x + offX), (int)f.y);
-  const float h = f.dry ? 0.0f : hazeFor(sf), k = 1.0f - h;
+  const float h = f.dry ? 0.0f : hazeFor(f.sf), k = 1.0f - h;   // sf here is the drawn size
   const float am = f.alphaMul;
   const float PR = 31.0f / 255.0f * lg * k * am, PG = 63.0f / 255.0f * lg * k * am;
   const float PB = 31.0f / 255.0f * lg * k * am;
@@ -945,10 +947,10 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
   float sY = clampf(1 - 0.5f * fabsf(fsin(pitch)), 0.78f, 1.0f);
   // a clown loach lying on its side shows its back to the glass: a thin shape
   if (c->key == SP_LOACH) sY *= 1.0f - 0.55f * f.flat;
-  sY *= f.hScale;
-  float sf = f.sf;
+  sY *= f.hScale * FISH_SCALE;
+  const float sf = f.sf * FISH_SCALE;   // drawn size; haze uses f.sf
   float facing = f.facing;                  // 1 side view, dips mid depth-event
-  float drift = (1 - sf) * 8 * facing;      // strips lurch forward near the glass
+  float drift = (1 - f.sf) * 8 * facing;      // strips lurch forward near the glass
   int biasVal = (int)lroundf(f.biasF);
   if (biasVal < -2) biasVal = -2;
   if (biasVal > 2) biasVal = 2;
@@ -971,16 +973,16 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
     // segment is foreshortened to nothing mid-turn, the same way the body
     // segments take theirs, so the veil does not flip ahead of the tail.
     float tdx = tb3.x - tb.x, tdy = tb3.y - tb.y;
-    if (tl <= 0.25f * c->spacing * f.sf) {
+    if (tl <= 0.25f * c->spacing * sf) {
       tdx = f.bones[BONES - 3].x - tb.x;
       tdy = f.bones[BONES - 3].y - tb.y;
     }
     const float tdl = sqrtf(tdx * tdx + tdy * tdy);
     const float tcx = (tdl > 1e-3f) ? -tdx / tdl : -fcos(tb.a);
     const float tcy = (tdl > 1e-3f) ? -tdy / tdl : -fsin(tb.a);
-    const float tfore = clampf(tl / (c->spacing * f.sf), 0.22f, 1.0f);
+    const float tfore = clampf(tl / (c->spacing * sf), 0.22f, 1.0f);
     for (int k = 0; k <= 4; k++) {
-      float back = (-1.5f + k * 1.5f) * tfore * f.sf;
+      float back = (-1.5f + k * 1.5f) * tfore * sf;
       px[k] = tb.x + tcx * back + offX;
       py[k] = tb.y + tcy * back;
     }
@@ -1033,15 +1035,15 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
   // stepChain() stops the fold, and sorting by depth instead hid the tail
   // behind the body every time it swung away, so it vanished mid-turn.)
   float face = 0.0f;
-  prepFish(gPrep, rig, f, sY, sf);
+  prepFish(gPrep, rig, f, sY, f.sf);
   {
     float bx = f.bones[0].x, by = f.bones[0].y;
     for (int b = 1; b < BONES; b++) {
       if (f.bones[b].x < bx) bx = f.bones[b].x;
       if (f.bones[b].y < by) by = f.bones[b].y;
     }
-    gMaskX0 = (int)(bx + offX) - 44;
-    gMaskY0 = (int)by - 40;
+    gMaskX0 = (int)(bx + offX) - (int)(44 * FISH_SCALE);
+    gMaskY0 = (int)by - (int)(40 * FISH_SCALE);
     memset(gMask, 0, sizeof(gMask));
   }
   for (int b = 0; b < BONES - 1; b++)
@@ -1053,13 +1055,13 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
   // --- neon iridescent stripe glow -----------------------------------------
   if (c->key == SP_NEON && !f.bodyOnly) {
     const Bone& m = f.bones[1];
-    float glow = 0.6f + 0.4f * fsin(f.beat * 0.5f + f.phase) + (1 - sf) * 0.8f;
+    float glow = 0.6f + 0.4f * fsin(f.beat * 0.5f + f.phase) + (1 - f.sf) * 0.8f;
     float ca = fcos(m.a), sa = fsin(m.a);
     float ox = m.x + offX, oy = m.y;
     const float W = c->W;
     const Bone& m2 = f.bones[2];
     const float ml = sqrtf((m.x - m2.x) * (m.x - m2.x) + (m.y - m2.y) * (m.y - m2.y));
-    const float mfore = clampf(ml / (c->spacing * f.sf), 0.22f, 1.0f);
+    const float mfore = clampf(ml / (c->spacing * sf), 0.22f, 1.0f);
     const float lx0 = -W * 0.4f * mfore, lx1 = W * 0.45f * mfore;
     float lxs[4] = { lx0, lx1, lx1, lx0 };
     float lys[4] = { -0.7f, -0.7f, 0.7f, 0.7f };
@@ -1145,7 +1147,7 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
       if (fabsf(dx) > 1e-4f) emir = (dx >= 0) ? 1.0f : -1.0f;
       const float lim = fabsf(f.pitch) + 0.15f;
       float tilt = clampf(fatan2(dy, fabsf(dx) > 1e-4f ? fabsf(dx) : 1e-4f), -lim, lim);
-      tilt *= clampf(fabsf(dx) / (c->spacing * f.sf), 0.0f, 1.0f);
+      tilt *= clampf(fabsf(dx) / (c->spacing * sf), 0.0f, 1.0f);
       const float ea = (emir > 0) ? tilt : (float)M_PI - tilt;
       ehx = fcos(ea); ehy = fsin(ea);
     }
@@ -1182,7 +1184,7 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
       const float lim = fabsf(f.pitch) + 0.15f;
       float tilt = clampf(fatan2(fdy, fabsf(fdx) > 1e-4f ? fabsf(fdx) : 1e-4f), -lim, lim);
       // level as it passes edge-on, as the body segments are
-      tilt *= clampf(fabsf(fdx) / (c->spacing * f.sf), 0.0f, 1.0f);
+      tilt *= clampf(fabsf(fdx) / (c->spacing * sf), 0.0f, 1.0f);
       baseAng = (pmir > 0) ? tilt : (float)M_PI - tilt;
     }
     float pa = baseAng + pmir * ((float)M_PI_2 + flap * 0.55f);
@@ -1193,7 +1195,7 @@ static void drawFish(const Rig& rig, const Fish& f, float offX) {
     {
       const float hl = sqrtf((f.bones[0].x - f.bones[2].x) * (f.bones[0].x - f.bones[2].x)
                            + (f.bones[0].y - f.bones[2].y) * (f.bones[0].y - f.bones[2].y));
-      const float fore1 = clampf(hl / (2.0f * c->spacing * f.sf), 0.0f, 1.0f);
+      const float fore1 = clampf(hl / (2.0f * c->spacing * sf), 0.0f, 1.0f);
       pl *= 0.25f + 0.75f * fore1;
     }
     float bx = pb.x + offX + fcos(baseAng) * 1.5f;

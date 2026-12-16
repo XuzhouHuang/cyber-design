@@ -28,12 +28,12 @@ static void makeFish(Fish& f, const SpeciesCfg* cfg, bool school, int sid,
   f.trail.reset();
   // pre-fill a straight trail behind the head (0.5px spacing)
   for (int k = Trail::CAP - 1; k >= 0; k--) {
-    f.trail.push(f.x - fcos(f.heading) * k * 0.5f,
-                 f.y - fsin(f.heading) * k * 0.5f);
+    f.trail.push(f.x - fcos(f.heading) * k * (0.5f * FISH_SCALE),
+                 f.y - fsin(f.heading) * k * (0.5f * FISH_SCALE));
   }
   for (int k = 0; k < BONES; k++) {
-    f.bones[k].x = f.x - fcos(f.heading) * k * cfg->spacing;
-    f.bones[k].y = f.y - fsin(f.heading) * k * cfg->spacing;
+    f.bones[k].x = f.x - fcos(f.heading) * k * cfg->spacing * FISH_SCALE;
+    f.bones[k].y = f.y - fsin(f.heading) * k * cfg->spacing * FISH_SCALE;
     f.bones[k].a = f.heading;
   }
   // side-on, level: whichever way the random heading was nearer to
@@ -48,9 +48,9 @@ static void makeFish(Fish& f, const SpeciesCfg* cfg, bool school, int sid,
   f.heading = (f.yaw == 0) ? 0.0f : (float)M_PI;
   f.trail.reset();
   for (int k = Trail::CAP - 1; k >= 0; k--)
-    f.trail.push(f.x - fcos(f.heading) * k * 0.5f, f.y);
+    f.trail.push(f.x - fcos(f.heading) * k * (0.5f * FISH_SCALE), f.y);
   for (int k = 0; k < BONES; k++) {
-    f.bones[k].x = f.x - fcos(f.heading) * k * cfg->spacing;
+    f.bones[k].x = f.x - fcos(f.heading) * k * cfg->spacing * FISH_SCALE;
     f.bones[k].y = f.y;
     f.bones[k].a = f.heading;
   }
@@ -289,14 +289,14 @@ void makeSim(Sim& sim) {
         nf.prevHeading = nf.heading;
         for (int q = 0; q < BONES; q++) {
           nf.bones[q].a = nf.heading;
-          nf.bones[q].x = nf.x - fcos(nf.heading) * q * cfg->spacing;
+          nf.bones[q].x = nf.x - fcos(nf.heading) * q * cfg->spacing * FISH_SCALE;
           nf.bones[q].y = nf.y;
         }
         nf.mirror = sim.tgcDir;
         nf.ownDir = sim.tgcDir;
         nf.trail.reset();
         for (int q = Trail::CAP - 1; q >= 0; q--)
-          nf.trail.push(nf.x - fcos(nf.heading) * q * 0.5f, nf.y);
+          nf.trail.push(nf.x - fcos(nf.heading) * q * (0.5f * FISH_SCALE), nf.y);
       }
     }
   }
@@ -410,7 +410,7 @@ static void stepChain(Fish& f) {
   Trail& tr = f.trail;
   int last = tr.idx(0);
   float dx = f.x - tr.x[last], dy = f.y - tr.y[last], dz = f.z - tr.z[last];
-  if (dx * dx + dy * dy + dz * dz >= 0.45f * 0.45f) tr.push(f.x, f.y, f.z);
+  if (dx * dx + dy * dy + dz * dz >= (0.45f * FISH_SCALE) * (0.45f * FISH_SCALE)) tr.push(f.x, f.y, f.z);
 
   // Each bone sits on the head's path, the body's own length behind it
   // (scaled by depth, as the renderer scales the segments), and is eased a
@@ -423,7 +423,7 @@ static void stepChain(Fish& f) {
   const SpKey key = f.cfg->key;
   const float kRelax = (key == SP_HATCHET || key == SP_BLACK || key == SP_PUFFER) ? 0.60f
                      : (key == SP_NEON) ? 0.5f : 0.35f;
-  const float sp = f.cfg->spacing * f.sf;
+  const float sp = f.cfg->spacing * f.sf * FISH_SCALE;
   // The straight line is the chord of the path it has actually swum - head
   // to where the tail's point on the path is - not the way it is pointing
   // now. Pointing somewhere new does not turn the body; swimming there does,
@@ -1188,7 +1188,7 @@ static void fleeFrom(Sim& sim, float x) {
       h.pitch = 0; h.yawV = 0; h.mirror = dir; h.prevHeading = h.heading;
       h.trail.reset();
       for (int q = Trail::CAP - 1; q >= 0; q--)
-        h.trail.push(h.x - dir * q * 0.5f, h.y, h.z);
+        h.trail.push(h.x - dir * q * (0.5f * FISH_SCALE), h.y, h.z);
     }
     // the nearer the splash, the harder it goes
     const float k = 1.0f - fabsf(d) / SCARE_REACH;
@@ -1332,7 +1332,7 @@ static void stepFish(Sim& sim, Fish& f, float dt) {
   if (!busy) {
     // far enough out that the turn itself (TURN_R of its length) fits before
     // the glass - pinned against a pane it cannot swim round the curve
-    const float room = 8.0f + TURN_R * c->W * f.sf;
+    const float room = 8.0f + TURN_R * c->W * f.sf * FISH_SCALE;
     if (f.x < VIEW::x0 + room) f.tx = fmaxf(f.tx, 120.0f);
     if (f.x > VIEW::x1 - room) f.tx = fminf(f.tx, 200.0f);
     if (f.y < c->yLo + 4) f.ty = fmaxf(f.ty, c->yLo + (c->yHi - c->yLo) * 0.35f);
@@ -1361,7 +1361,7 @@ static void stepFish(Sim& sim, Fish& f, float dt) {
   const float vTurn = c->baseSpeed * TURN_SWIM;
   float vNow = f.speed * eff;
   if (reversing && vNow < vTurn) vNow = vTurn;
-  const float maxRate = fminf(c->turnRate * 2.0f, vNow / (TURN_R * c->W * f.sf));
+  const float maxRate = fminf(c->turnRate * 2.0f, vNow / (TURN_R * c->W * f.sf * FISH_SCALE));
   const float wantV = clampf(dYaw * 4.0f, -maxRate, maxRate);
   f.yawV += (wantV - f.yawV) * fminf(1.0f, dt * 9.0f);
   float yawStep = f.yawV * dt;
@@ -1640,8 +1640,8 @@ static void stepSeparation(Sim& sim) {
       // 0.56 of the summed half-widths, so two fish touch slightly inside their
       // own silhouettes rather than at the tips of the fins; 0.9 of the summed
       // half-heights, because a fish's body is wider than it is deep.
-      const float rx = (a.cfg->W + b.cfg->W) * 0.28f;
-      const float ry = (a.cfg->H + b.cfg->H) * 0.45f;
+      const float rx = (a.cfg->W + b.cfg->W) * (0.28f * FISH_SCALE);
+      const float ry = (a.cfg->H + b.cfg->H) * (0.45f * FISH_SCALE);
       const float nx = dx / rx, ny = dy / ry;
       const float q2 = nx * nx + ny * ny;
       if (q2 >= 1.0f || q2 < 1e-4f) continue;
