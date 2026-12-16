@@ -554,15 +554,15 @@ void treeDraw() {
   // the star, last, once the tree has grown in
   const float sk = smooth((g - 0.90f) / 0.10f);
   if (sk > 0.0f) {
-    const int sx = (int)CX, sy = (int)(BASE_Y - TREE_H * squash) - 6;
+    const int sx = (int)CX, sy = (int)(BASE_Y - TREE_H * squash) - 5;
     const float pulse = sk * (0.85f + 0.15f * fsin(tAll * 2.2f));
     const RGB& c = T.star;
-    // a bold star: a round 9 px core, four long rays 3 px thick tapering to
+    // a bold star: a round 7 px core, four long rays 3 px thick tapering to
     // a point, and four shorter diagonal rays 2 px thick
-    for (int dy = -4; dy <= 4; dy++)
-      for (int dx = -4; dx <= 4; dx++) {
+    for (int dy = -3; dy <= 3; dy++)
+      for (int dx = -3; dx <= 3; dx++) {
         const int d2 = dx * dx + dy * dy;
-        if (d2 > 18) continue;
+        if (d2 > 10) continue;
         const float k = pulse * (d2 <= 5 ? 1.3f : d2 <= 10 ? 1.0f : 0.6f);
         addPx(sx + dx, sy + dy, c.r * k, c.g * k, c.b * k);
       }
@@ -571,8 +571,8 @@ void treeDraw() {
         const float w = pulse * ((dx | dy) ? 0.45f : 1.0f);
         addPx(sx + dx, sy + dy, 255.0f * w, 255.0f * w, 255.0f * w);
       }
-    for (int d = 4; d <= 21; d++) {                     // long rays
-      const float t = (d - 4) / 17.0f;
+    for (int d = 3; d <= 16; d++) {                     // long rays
+      const float t = (d - 3) / 13.0f;
       const float k = pulse * 1.4f * (1.0f - t * t);
       const float ks = (t < 0.7f) ? k * 0.8f * (1.0f - t / 0.7f) : 0.0f;    // the sides taper first
       addPx(sx + d, sy, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy, c.r * k, c.g * k, c.b * k);
@@ -584,8 +584,8 @@ void treeDraw() {
         addPx(sx - 1, sy - d, c.r * ks, c.g * ks, c.b * ks); addPx(sx + 1, sy - d, c.r * ks, c.g * ks, c.b * ks);
       }
     }
-    for (int d = 3; d <= 10; d++) {                     // diagonal rays
-      const float k = pulse * 1.0f * (1.0f - (d - 3) / 8.0f);
+    for (int d = 2; d <= 8; d++) {                      // diagonal rays
+      const float k = pulse * 1.0f * (1.0f - (d - 2) / 7.0f);
       for (int e = 0; e <= 1; e++) {
         addPx(sx + d, sy + d - e, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy - d + e, c.r * k, c.g * k, c.b * k);
         addPx(sx + d, sy - d + e, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy + d - e, c.r * k, c.g * k, c.b * k);
