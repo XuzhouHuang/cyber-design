@@ -6,6 +6,43 @@
 
 ---
 
+## 晶渔 v2（ESP32-S3）版本
+
+同一份代码也能跑在晶渔桌面电子鱼缸第二版上：ESP32-S3FH4R2（内置 4 MB Flash 和 2 MB PSRAM），外接 1.3" 7 针 ST7789 屏。编译时会按芯片自动切换配置，**不用改接线**，直接沿用厂商原来的接法：
+
+| 屏 | S3 |
+|---|---|
+| SCK | GPIO12 |
+| SDA | GPIO11 |
+| RES | GPIO8 |
+| DC | GPIO9 |
+| BLK | GPIO7 |
+
+7 针屏没有 CS 脚，所以 SPI 用 mode 3。
+
+和 C3 版相比，S3 版有这些不同：
+
+- 鱼放大 1.7 倍（`FISH_SCALE`，在 `sim.h`）
+- 去掉了 10 px 黑边，因为 1.3" 屏本身就比棱镜窄
+- 不显示海天使（`SHOW_CLIONE`）
+- 鱼从 16 条减到 11 条，每次开机仍按原来的方式随机分配鱼种
+
+**编译**（Arduino CLI，esp32 核心 4.0.0，LovyanGFX 1.3.1）：
+
+```bash
+arduino-cli compile -b "esp32:esp32:esp32s3:FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=hwcdc,CPUFreq=240,FlashMode=dio" Aquarium_Espresso_C3
+```
+
+**烧录**：现成固件在 [`artifacts/s3/`](artifacts/s3/)，校验值见 `SHA256SUMS`。板子自带 USB 串口，插上就能刷，不用按 BOOT。
+
+```bash
+esptool --chip esp32s3 -p COM3 write-flash 0x0 artifacts/s3/merged.bin
+```
+
+分区表和厂商固件一样（min_spiffs，双 OTA）。**刷之前先用 `esptool read-flash 0 0x400000 backup.bin` 备份整片 Flash**，原厂固件、账号绑定和 Wi-Fi 配置都在里面，想恢复时把它写回 `0x0` 即可。
+
+---
+
 ## 硬件清单
 
 | 件 | 规格 | 备注 |
