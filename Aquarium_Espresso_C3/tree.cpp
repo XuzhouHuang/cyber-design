@@ -44,7 +44,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
-const int N_FW = 3, N_SPARK = 40;        // fireworks at once, sparks in each
+const int N_FW = 4, N_SPARK = 56;        // fireworks at once, sparks in each
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -61,7 +61,7 @@ Flake snow[N_SNOW];
 struct Spark { float x, y, vx, vy; };
 struct Firework {
   uint8_t state;       // 0 idle, 1 climbing, 2 burst
-  uint8_t ci;          // colour, from the theme's lights
+  uint8_t ci, ci2;     // colours, from the theme's lights (ci2 == ci: one colour)
   float x, y, by, t;   // rocket position, burst height, seconds in this state
   Spark sp[N_SPARK];
 };
@@ -174,13 +174,16 @@ void launch(Firework& F) {
   F.y = 135.0f;
   F.by = 40.0f + frand() * 36.0f;
   F.ci = (uint8_t)(esp_random() % 4);
+  F.ci2 = (esp_random() % 3 == 0) ? (uint8_t)((F.ci + 1 + esp_random() % 3) % 4) : F.ci;
 }
 
 void burst(Firework& F) {
   F.state = 2; F.t = 0.0f;
   for (int i = 0; i < N_SPARK; i++) {
-    const float ang = (i + frand() * 0.6f) * (6.2832f / N_SPARK);
-    const float v = 34.0f + frand() * 16.0f;
+    // random directions and speeds weighted outward: a full ball that is
+    // brightest at its rim, not a thin ring
+    const float ang = frand() * 6.2832f;
+    const float v = 50.0f * (0.30f + 0.70f * sqrtf(frand()));
     F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
   }
 }
@@ -258,7 +261,7 @@ void treeStep(float dt) {
     if (fwNext <= 0.0f) {
       for (int i = 0; i < N_FW; i++)
         if (fw[i].state == 0) { launch(fw[i]); break; }
-      fwNext = 0.6f + frand() * 1.0f;
+      fwNext = 0.45f + frand() * 0.8f;
     }
   }
   const float drag = expf(-FW_DRAG * dt);
@@ -328,13 +331,26 @@ void treeDraw() {
     } else if (F.state == 2) {
       const float life = 1.0f - F.t / FW_LIFE;
       const float k0 = (0.35f + 0.65f * life * life) * life * 1.9f;
+      if (F.t < 0.15f) {                             // the flash as it bursts
+        const float fk = 1.0f - F.t / 0.15f;
+        const int bx = (int)F.x, by = (int)F.by;
+        for (int dy = -2; dy <= 2; dy++)
+          for (int dx = -2; dx <= 2; dx++) {
+            const float w = fk * (dx * dx + dy * dy <= 1 ? 1.0f : dx * dx + dy * dy <= 4 ? 0.45f : 0.15f);
+            addPx(bx + dx, by + dy, 255 * w, 245 * w, 220 * w);
+          }
+      }
+      const RGB& c2 = T.lit[F.ci2];
       for (int k = 0; k < N_SPARK; k++) {
         const Spark& p = F.sp[k];
-        const float fl = (k * 7 + (int)(F.t * 30)) % 5 == 0 ? 1.4f : 1.0f;   // a crackle
+        const RGB& cc = (k & 1) ? c2 : c;
+        const float fl = (k * 7 + (int)(F.t * 30)) % 5 == 0 ? 1.5f : 1.0f;   // a crackle
         const float kk = k0 * fl;
-        const int x = (int)p.x, y = (int)p.y;
-        addPx(x, y, c.r * kk + 40 * kk, c.g * kk + 40 * kk, c.b * kk + 40 * kk);
-        addPx(x - (p.vx > 0), y - (p.vy > 0), c.r * kk * 0.4f, c.g * kk * 0.4f, c.b * kk * 0.4f);
+        addPx((int)p.x, (int)p.y, cc.r * kk + 50 * kk, cc.g * kk + 50 * kk, cc.b * kk + 50 * kk);
+        for (int j = 1; j <= 3; j++) {               // a short tail back along its path
+          const float tk = kk * (0.55f - 0.14f * j), back = 0.03f * j;
+          addPx((int)(p.x - p.vx * back), (int)(p.y - p.vy * back), cc.r * tk, cc.g * tk, cc.b * tk);
+        }
       }
     }
   }
