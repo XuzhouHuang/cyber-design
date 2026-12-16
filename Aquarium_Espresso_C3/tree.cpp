@@ -44,7 +44,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
-const int N_FW = 4, N_SPARK = 56;        // fireworks at once, sparks in each
+const int N_FW = 4, N_SPARK = 240;        // fireworks at once, sparks in each
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -67,7 +67,7 @@ struct Firework {
 };
 Firework fw[N_FW];
 float fwNext = 0.5f;   // seconds until the next launch
-const float FW_CLIMB = 0.6f, FW_LIFE = 1.7f, FW_DRAG = 1.4f, FW_GRAV = 14.0f;
+const float FW_CLIMB = 0.6f, FW_LIFE = 2.0f, FW_DRAG = 1.4f, FW_GRAV = 14.0f;
 
 // Gifts: a box drawn face-on with a lid band, a darker side and a ribbon cross
 // with a bow, bottom-aligned on the floor.
@@ -82,6 +82,9 @@ const int N_GIFT = sizeof(GIFTS) / sizeof(GIFTS[0]);
 float tAll = 0.0f;     // seconds since treeStart(), drives the spin and twinkle
 float tGrow = 0.0f;    // seconds of growing done
 uint8_t theme = TT_MULTI;
+bool autoOn = true;    // the theme moves on by itself
+float autoT = 0.0f;    // seconds on the current theme
+const float AUTO_HOLD = 15.0f, AUTO_FADE = 2.0f;   // the last 2 s fade to the next
 
 struct RGB { float r, g, b; };
 struct Theme {
@@ -128,20 +131,40 @@ inline void addPx(int x, int y, float r, float g, float b) {
   if (r5 | g6 | b5) px_add(x, y, r5, g6, b5);
 }
 
-// a bulb: full at the centre, a soft cross round it
-// a bulb: a 5x5 soft spot, full at the centre
-inline void addBulb(int x, int y, const RGB& c, float k) {
-  static const float W[5][5] = {
-    { 0.00f, 0.10f, 0.20f, 0.10f, 0.00f },
-    { 0.10f, 0.45f, 0.70f, 0.45f, 0.10f },
-    { 0.20f, 0.70f, 1.00f, 0.70f, 0.20f },
-    { 0.10f, 0.45f, 0.70f, 0.45f, 0.10f },
-    { 0.00f, 0.10f, 0.20f, 0.10f, 0.00f } };
-  for (int j = 0; j < 5; j++)
-    for (int i = 0; i < 5; i++) {
-      const float w = W[j][i] * k;
-      if (w > 0.0f) addPx(x + i - 2, y + j - 2, c.r * w, c.g * w, c.b * w);
+// a bulb: a soft disc about 10 px across, flat in the middle and falling off
+// over its outer 2 px. Dim (far-side) bulbs only get the middle 5x5: nobody
+// sees their rim, and it halves the cost of the strings.
+const int BULB_R = 5;
+float bulbW[2 * BULB_R + 1][2 * BULB_R + 1];
+void bulbInit() {
+  for (int j = -BULB_R; j <= BULB_R; j++)
+    for (int i = -BULB_R; i <= BULB_R; i++) {
+      const float d = sqrtf((float)(i * i + j * j));
+      float w = d <= 3.5f ? 1.0f - 0.08f * d : 0.72f * (5.5f - d) / 2.0f;
+      bulbW[j + BULB_R][i + BULB_R] = w > 0.0f ? w : 0.0f;
     }
+}
+inline void addBulb(int x, int y, const RGB& c, float k) {
+  const int R = k < 0.3f ? 2 : BULB_R;
+  for (int j = -R; j <= R; j++)
+    for (int i = -R; i <= R; i++) {
+      const float w = bulbW[j + BULB_R][i + BULB_R] * k;
+      if (w > 0.01f) addPx(x + i, y + j, c.r * w, c.g * w, c.b * w);
+    }
+}
+
+// the theme drawn this frame: a mix of two while the colours change over
+inline RGB mixRGB(const RGB& a, const RGB& b, float f) {
+  return { a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f };
+}
+void mixTheme(Theme& o, const Theme& a, const Theme& b, float f) {
+  o.name = a.name;
+  for (int i = 0; i < 3; i++) o.fol[i] = mixRGB(a.fol[i], b.fol[i], f);
+  for (int i = 0; i < 4; i++) o.lit[i] = mixRGB(a.lit[i], b.lit[i], f);
+  o.bau = mixRGB(a.bau, b.bau, f);
+  o.glow = mixRGB(a.glow, b.glow, f);
+  o.star = mixRGB(a.star, b.star, f);
+  for (int i = 0; i < 5; i++) { o.box[i] = mixRGB(a.box[i], b.box[i], f); o.ribbon[i] = mixRGB(a.ribbon[i], b.ribbon[i], f); }
 }
 
 inline uint16_t col565(const RGB& c, float k) {
@@ -170,9 +193,9 @@ void drawGift(const Gift& G, const RGB& box, const RGB& rib, int a) {
 void launch(Firework& F) {
   F.state = 1; F.t = 0.0f;
   const bool left = esp_random() & 1;
-  F.x = left ? 48.0f + frand() * 34.0f : 158.0f + frand() * 34.0f;
+  F.x = left ? 58.0f + frand() * 20.0f : 162.0f + frand() * 20.0f;
   F.y = 135.0f;
-  F.by = 40.0f + frand() * 36.0f;
+  F.by = 52.0f + frand() * 20.0f;
   F.ci = (uint8_t)(esp_random() % 4);
   F.ci2 = (esp_random() % 3 == 0) ? (uint8_t)((F.ci + 1 + esp_random() % 3) % 4) : F.ci;
 }
@@ -180,10 +203,11 @@ void launch(Firework& F) {
 void burst(Firework& F) {
   F.state = 2; F.t = 0.0f;
   for (int i = 0; i < N_SPARK; i++) {
-    // random directions and speeds weighted outward: a full ball that is
-    // brightest at its rim, not a thin ring
+    // random direction, and a speed that spreads the sparks evenly over the
+    // disc they end up on (sqrt: as many per unit of area at the rim as at
+    // the middle), so the burst is a full ball ~54 px across its radius
     const float ang = frand() * 6.2832f;
-    const float v = 50.0f * (0.30f + 0.70f * sqrtf(frand()));
+    const float v = 75.0f * sqrtf(0.04f + 0.96f * frand());
     F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
   }
 }
@@ -240,6 +264,7 @@ void treeInit() {
     p.ci = 0;
   }
   for (int i = 0; i < N_SNOW; i++) resetSnow(snow[i], true);
+  bulbInit();
   treeStart();
 }
 
@@ -253,6 +278,10 @@ float treeGrowth() { return clamp01(tGrow / GROW_T); }
 
 void treeStep(float dt) {
   tAll += dt;
+  if (autoOn && treeGrowth() >= 1.0f) {
+    autoT += dt;
+    if (autoT >= AUTO_HOLD) { autoT = 0.0f; theme = (uint8_t)((theme + 1) % TT_COUNT); }
+  }
   tGrow += dt;
   if (tGrow > GROW_T) tGrow = GROW_T;
   // fireworks, once the tree is up
@@ -290,7 +319,9 @@ void treeStep(float dt) {
   }
 }
 
-void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; }
+void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; autoT = 0.0f; }
+void treeSetAuto(bool on) { autoOn = on; autoT = 0.0f; }
+bool treeAuto() { return autoOn; }
 uint8_t treeTheme() { return theme; }
 const char* treeThemeName(uint8_t t) { return THEMES[t < TT_COUNT ? t : TT_MULTI].name; }
 
@@ -303,7 +334,11 @@ int treeThemeParse(const char* s) {
 
 void treeDraw() {
   memset(FB, 0, (size_t)FB_W * FB_H * sizeof(uint16_t));
-  const Theme& T = THEMES[theme];
+  Theme T;
+  {
+    const float f = autoOn ? smooth((autoT - (AUTO_HOLD - AUTO_FADE)) / AUTO_FADE) : 0.0f;
+    mixTheme(T, THEMES[theme], THEMES[(theme + 1) % TT_COUNT], f);
+  }
   const float g = treeGrowth();
   // the tree rises out of a flat ring: squashed to 6% of its height at the
   // start, full height at the end; the points come in from the bottom up a
@@ -346,7 +381,14 @@ void treeDraw() {
         const RGB& cc = (k & 1) ? c2 : c;
         const float fl = (k * 7 + (int)(F.t * 30)) % 5 == 0 ? 1.5f : 1.0f;   // a crackle
         const float kk = k0 * fl;
-        addPx((int)p.x, (int)p.y, cc.r * kk + 50 * kk, cc.g * kk + 50 * kk, cc.b * kk + 50 * kk);
+        const int x = (int)p.x, y = (int)p.y;
+        if (y < 13 && (x < 13 || x >= FB_W - 13)) continue;   // keep the corners dark
+        const float hr = cc.r * kk + 50 * kk, hg = cc.g * kk + 50 * kk, hb = cc.b * kk + 50 * kk;
+        addPx(x, y, hr, hg, hb);                     // a soft 3x3 spark
+        addPx(x - 1, y, hr * 0.7f, hg * 0.7f, hb * 0.7f); addPx(x + 1, y, hr * 0.7f, hg * 0.7f, hb * 0.7f);
+        addPx(x, y - 1, hr * 0.7f, hg * 0.7f, hb * 0.7f); addPx(x, y + 1, hr * 0.7f, hg * 0.7f, hb * 0.7f);
+        addPx(x - 1, y - 1, hr * 0.3f, hg * 0.3f, hb * 0.3f); addPx(x + 1, y - 1, hr * 0.3f, hg * 0.3f, hb * 0.3f);
+        addPx(x - 1, y + 1, hr * 0.3f, hg * 0.3f, hb * 0.3f); addPx(x + 1, y + 1, hr * 0.3f, hg * 0.3f, hb * 0.3f);
         for (int j = 1; j <= 3; j++) {               // a short tail back along its path
           const float tk = kk * (0.55f - 0.14f * j), back = 0.03f * j;
           addPx((int)(p.x - p.vx * back), (int)(p.y - p.vy * back), cc.r * tk, cc.g * tk, cc.b * tk);

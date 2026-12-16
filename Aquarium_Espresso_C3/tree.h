@@ -16,6 +16,10 @@ void        treeStep(float dt);
 void        treeDraw();                    // clear FB, draw a frame, fbDirtyAll()
 void        treeSetTheme(uint8_t t);       // out of range -> TT_MULTI
 uint8_t     treeTheme();
+// Auto: the theme moves on by itself every 15 s, with a 2 s crossfade. On by
+// default; treeSetTheme() restarts the 15 s, it does not turn auto off.
+void        treeSetAuto(bool on);
+bool        treeAuto();
 const char* treeThemeName(uint8_t t);      // "MULTI" / "ICE" / "GOLD"
 int         treeThemeParse(const char* s); // case-insensitive; -1 if unknown
 float       treeGrowth();                  // 0..1

@@ -91,6 +91,7 @@ static const char* PREF_NS = "aqesp";
 static const char* PREF_KEY = "places";
 static const char* PREF_MODE = "mode";
 static const char* PREF_THEME = "theme";
+static const char* PREF_AUTO = "auto";      // 1: the tree changes colour by itself
 
 // What the panel shows: the tank, or the Christmas tree. Saved, so a reboot
 // comes back to the same one.
@@ -105,14 +106,16 @@ static void saveByte(const char* key, uint8_t v) {
 }
 
 static void loadMode() {
-  uint8_t m = MODE_TANK, t = TT_MULTI;
+  uint8_t m = MODE_TANK, t = TT_MULTI, a = 1;
   if (prefs.begin(PREF_NS, true)) {
     m = prefs.getUChar(PREF_MODE, MODE_TANK);
     t = prefs.getUChar(PREF_THEME, TT_MULTI);
+    a = prefs.getUChar(PREF_AUTO, 1);
     prefs.end();
   }
   gMode = clampMode(m);
   treeSetTheme(clampTheme(t));
+  treeSetAuto(a != 0);
 }
 
 // Every change of mode goes through here. The tree draws the whole frame from
@@ -126,9 +129,17 @@ static void setMode(uint8_t m) {
   saveByte(PREF_MODE, m);
 }
 
+// Picking a colour by hand pins it: auto goes off until THEME AUTO.
 static void setTheme(uint8_t t) {
   treeSetTheme(clampTheme(t));
+  treeSetAuto(false);
   saveByte(PREF_THEME, treeTheme());
+  saveByte(PREF_AUTO, 0);
+}
+
+static void printTheme(const char* tail) {
+  if (treeAuto()) Serial.printf("THEME AUTO (now %s)%s\n", treeThemeName(treeTheme()), tail);
+  else Serial.printf("THEME %s%s\n", treeThemeName(treeTheme()), tail);
 }
 
 static void loadPlaces() {
@@ -165,9 +176,10 @@ Mode (saved):
  MODE TREE     the Christmas tree
  MODE TANK     the aquarium
  MODE          which one is showing
- THEME <name>  tree colours: MULTI ICE GOLD
+ THEME AUTO    the tree changes colour by itself, every 15 s (default)
+ THEME <name>  stay on one: MULTI ICE GOLD
  THEME         which theme is set
- BOOT key      short press: next theme (tree) / hold 1 s: switch mode
+ BOOT key      short press: next colour, and stay on it (tree) / hold 1 s: switch mode
 
 Command:
  SET [SlotNum 1-5] [Species]
@@ -311,14 +323,18 @@ static void runCommand(char* line) {
     }
   } else if (!strcasecmp(tok[0], "THEME")) {
     if (n == 1) {
-      Serial.printf("THEME %s\n", treeThemeName(treeTheme()));
+      printTheme("");
+    } else if (n == 2 && !strcasecmp(tok[1], "AUTO")) {
+      treeSetAuto(true);
+      saveByte(PREF_AUTO, 1);
+      printTheme(" OK");
     } else {
       const int t = (n == 2) ? treeThemeParse(tok[1]) : -1;
       if (t < 0) {
-        Serial.println("ERROR: THEME MULTI | ICE | GOLD");
+        Serial.println("ERROR: THEME AUTO | MULTI | ICE | GOLD");
       } else {
         setTheme((uint8_t)t);
-        Serial.printf("THEME %s OK\n", treeThemeName(treeTheme()));
+        printTheme(" OK");
       }
     }
   } else if (!strcasecmp(tok[0], "REBOOT")) {
@@ -505,8 +521,8 @@ void setup() {
   loadMode();
   pinMode(PIN_BOOT, INPUT_PULLUP);
   if (gMode == MODE_TREE) treeStart();
-  Serial.printf("mode %s, theme %s\n", gMode == MODE_TREE ? "TREE" : "TANK",
-                treeThemeName(treeTheme()));
+  Serial.printf("mode %s, theme %s%s\n", gMode == MODE_TREE ? "TREE" : "TANK",
+                treeThemeName(treeTheme()), treeAuto() ? " (auto)" : "");
   if (sim.ebiDay) {
     secretText.setColorDepth(16);
     secretText.setBuffer(FB, FB_W, FB_H, 16);
@@ -545,7 +561,7 @@ void loop() {
     case 1:
       if (gMode == MODE_TREE) {
         setTheme((uint8_t)((treeTheme() + 1) % TT_COUNT));
-        Serial.printf("THEME %s OK\n", treeThemeName(treeTheme()));
+        printTheme(" OK");
       }
       break;
     case 2:
