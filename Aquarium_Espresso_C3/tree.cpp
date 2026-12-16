@@ -97,6 +97,11 @@ float tGrow = 0.0f;    // seconds of growing done
 uint8_t theme = TT_MULTI;
 bool autoOn = true;    // the theme moves on by itself
 float autoT = 0.0f;    // seconds on the current theme
+// Back to green, the tree is grown again: at the end of GOLD it sinks into the
+// ground (no crossfade), the colours turn to MULTI there, and it grows out.
+const float SHRINK_T = 1.5f;
+bool shrinking = false;
+bool giftsIn = false;  // the gifts came in with the first growth; they stay after
 const float AUTO_HOLD = 15.0f, AUTO_FADE = 2.0f;   // the last 2 s fade to the next
 
 struct RGB { float r, g, b; };
@@ -372,6 +377,7 @@ void treeInit() {
 
 void treeStart() {
   tAll = 0.0f; tGrow = 0.0f;
+  shrinking = false; giftsIn = false;
   for (int i = 0; i < N_FW; i++) fw[i].state = 0;
   fwNext = 0.5f;
 }
@@ -380,12 +386,22 @@ float treeGrowth() { return clamp01(tGrow / GROW_T); }
 
 void treeStep(float dt) {
   tAll += dt;
-  if (autoOn && treeGrowth() >= 1.0f) {
-    autoT += dt;
-    if (autoT >= AUTO_HOLD) { autoT = 0.0f; theme = (uint8_t)((theme + 1) % TT_COUNT); }
+  if (shrinking) {                       // sinking, on the way back to green
+    tGrow -= dt * (GROW_T / SHRINK_T);
+    if (tGrow <= 0.0f) { tGrow = 0.0f; shrinking = false; theme = TT_MULTI; autoT = 0.0f; }
+  } else {
+    if (autoOn && treeGrowth() >= 1.0f) {
+      autoT += dt;
+      if (autoT >= AUTO_HOLD) {
+        autoT = 0.0f;
+        const uint8_t next = (uint8_t)((theme + 1) % TT_COUNT);
+        if (next == TT_MULTI) shrinking = true;   // grow it again in green
+        else theme = next;
+      }
+    }
+    tGrow += dt;
+    if (tGrow >= GROW_T) { tGrow = GROW_T; giftsIn = true; }
   }
-  tGrow += dt;
-  if (tGrow > GROW_T) tGrow = GROW_T;
   // fireworks, once the tree is up
   if (treeGrowth() >= 1.0f) {
     fwNext -= dt;
@@ -433,8 +449,11 @@ void treeStep(float dt) {
   }
 }
 
-void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; autoT = 0.0f; }
-void treeSetAuto(bool on) { autoOn = on; autoT = 0.0f; }
+void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; autoT = 0.0f; shrinking = false; }
+void treeSetAuto(bool on) {
+  autoOn = on; autoT = 0.0f;
+  if (!on && shrinking) { shrinking = false; }   // stop sinking; it grows back up
+}
 bool treeAuto() { return autoOn; }
 int treeFwActive(int side) {
   int n = 0;
@@ -458,7 +477,9 @@ void treeDraw() {
   memset(FB, 0, (size_t)FB_W * FB_H * sizeof(uint16_t));
   Theme T;
   {
-    const float f = autoOn ? smooth((autoT - (AUTO_HOLD - AUTO_FADE)) / AUTO_FADE) : 0.0f;
+    // the crossfade, except into MULTI: that one is the regrow instead
+    const bool fade = autoOn && (theme + 1) % TT_COUNT != TT_MULTI;
+    const float f = fade ? smooth((autoT - (AUTO_HOLD - AUTO_FADE)) / AUTO_FADE) : 0.0f;
     mixTheme(T, THEMES[theme], THEMES[(theme + 1) % TT_COUNT], f);
   }
   const float g = treeGrowth();
@@ -620,7 +641,7 @@ void treeDraw() {
 
   // gifts last: they stand in front of the tree's foot; in during the second
   // half of the growing
-  const int ga = (int)(32.0f * smooth((g - 0.5f) / 0.5f));
+  const int ga = giftsIn ? 32 : (int)(32.0f * smooth((g - 0.5f) / 0.5f));
   for (int i = 0; i < N_GIFT; i++)
     drawGift(GIFTS[i], T.box[GIFTS[i].ci], T.ribbon[GIFTS[i].ci], ga);
 
