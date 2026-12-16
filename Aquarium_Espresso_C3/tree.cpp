@@ -39,7 +39,7 @@ const float TILT = 0.20f;      // look-down: screen y per unit of depth
 const float SPIN_T = 12.0f;    // seconds a turn
 const float GROW_T = 5.0f;     // seconds to grow up
 
-const int N_FOL = 3000;
+const int N_FOL = 5600;
 const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
@@ -278,9 +278,9 @@ void burst(Firework& F) {
   for (int i = 0; i < N_SPARK; i++) {
     // random direction, and a speed that spreads the sparks evenly over the
     // disc they end up on (sqrt: as many per unit of area at the rim as at
-    // the middle), so the burst is a full ball ~54 px across its radius
+    // the middle), so the burst is a full ball ~40 px across its radius
     const float ang = frand() * 6.2832f;
-    const float v = 46.0f * sqrtf(frand());   // v / drag: ~54 px out
+    const float v = 34.0f * sqrtf(frand());   // v / drag: ~40 px out
     F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
   }
 }
@@ -508,7 +508,7 @@ void treeDraw() {
   for (int i = 0; i < N_FOL; i++) {
     if (!project(fol[i], yaw, reveal, squash, o)) continue;
     const RGB& c = T.fol[fol[i].ci];
-    const float k = o.k * 0.85f;
+    const float k = o.k * 0.95f;
     addPx(o.x, o.y, c.r * k, c.g * k, c.b * k);
   }
   // baubles
@@ -552,24 +552,42 @@ void treeDraw() {
   // the star, last, once the tree has grown in
   const float sk = smooth((g - 0.90f) / 0.10f);
   if (sk > 0.0f) {
-    const int sx = (int)CX, sy = (int)(BASE_Y - TREE_H * squash) - 4;
+    const int sx = (int)CX, sy = (int)(BASE_Y - TREE_H * squash) - 6;
     const float pulse = sk * (0.85f + 0.15f * fsin(tAll * 2.2f));
     const RGB& c = T.star;
-    for (int dy = -1; dy <= 1; dy++)
-      for (int dx = -1; dx <= 1; dx++) {
-        const float k = pulse * ((dx | dy) ? 0.75f : 1.0f);
+    // a bold star: a round 9 px core, four long rays 3 px thick tapering to
+    // a point, and four shorter diagonal rays 2 px thick
+    for (int dy = -4; dy <= 4; dy++)
+      for (int dx = -4; dx <= 4; dx++) {
+        const int d2 = dx * dx + dy * dy;
+        if (d2 > 18) continue;
+        const float k = pulse * (d2 <= 5 ? 1.3f : d2 <= 10 ? 1.0f : 0.6f);
         addPx(sx + dx, sy + dy, c.r * k, c.g * k, c.b * k);
       }
-    addPx(sx, sy, 255.0f * pulse, 255.0f * pulse, 255.0f * pulse);   // white-hot core
-    for (int d = 2; d <= 11; d++) {                     // long rays
-      const float k = pulse * 0.9f * (1.0f - (d - 2) / 10.0f);
+    for (int dy = -1; dy <= 1; dy++)                    // white-hot middle
+      for (int dx = -1; dx <= 1; dx++) {
+        const float w = pulse * ((dx | dy) ? 0.45f : 1.0f);
+        addPx(sx + dx, sy + dy, 255.0f * w, 255.0f * w, 255.0f * w);
+      }
+    for (int d = 4; d <= 21; d++) {                     // long rays
+      const float t = (d - 4) / 17.0f;
+      const float k = pulse * 1.4f * (1.0f - t * t);
+      const float ks = (t < 0.7f) ? k * 0.8f * (1.0f - t / 0.7f) : 0.0f;    // the sides taper first
       addPx(sx + d, sy, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy, c.r * k, c.g * k, c.b * k);
       addPx(sx, sy + d, c.r * k, c.g * k, c.b * k); addPx(sx, sy - d, c.r * k, c.g * k, c.b * k);
+      if (ks > 0.0f) {
+        addPx(sx + d, sy - 1, c.r * ks, c.g * ks, c.b * ks); addPx(sx + d, sy + 1, c.r * ks, c.g * ks, c.b * ks);
+        addPx(sx - d, sy - 1, c.r * ks, c.g * ks, c.b * ks); addPx(sx - d, sy + 1, c.r * ks, c.g * ks, c.b * ks);
+        addPx(sx - 1, sy + d, c.r * ks, c.g * ks, c.b * ks); addPx(sx + 1, sy + d, c.r * ks, c.g * ks, c.b * ks);
+        addPx(sx - 1, sy - d, c.r * ks, c.g * ks, c.b * ks); addPx(sx + 1, sy - d, c.r * ks, c.g * ks, c.b * ks);
+      }
     }
-    for (int d = 2; d <= 5; d++) {                      // short diagonal rays
-      const float k = pulse * 0.55f * (1.0f - (d - 2) / 4.0f);
-      addPx(sx + d, sy + d, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy - d, c.r * k, c.g * k, c.b * k);
-      addPx(sx + d, sy - d, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy + d, c.r * k, c.g * k, c.b * k);
+    for (int d = 3; d <= 10; d++) {                     // diagonal rays
+      const float k = pulse * 1.0f * (1.0f - (d - 3) / 8.0f);
+      for (int e = 0; e <= 1; e++) {
+        addPx(sx + d, sy + d - e, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy - d + e, c.r * k, c.g * k, c.b * k);
+        addPx(sx + d, sy - d + e, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy + d - e, c.r * k, c.g * k, c.b * k);
+      }
     }
   }
 
