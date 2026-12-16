@@ -26,6 +26,19 @@
 - 去掉了 10 px 黑边，因为 1.3" 屏本身就比棱镜窄
 - 不显示海天使（`SHOW_CLIONE`）
 - 鱼从 16 条减到 11 条，每次开机仍按原来的方式随机分配鱼种
+- 多了一个**赛博圣诞树**模式，和鱼缸来回切换（见下）
+
+**圣诞树模式**：一棵由几千个光点组成的树从地面长出来（约 5 秒），然后一直慢慢转。树上绕着两串会闪的彩灯，顶上一颗星，树下五个礼物盒，天上有雪，两边轮流放烟花。三套配色：多彩 `MULTI`、冰蓝 `ICE`、金色 `GOLD`，默认每 15 秒自动换一次，换的时候 2 秒渐变。S3 上约 21 fps。
+
+| 串口命令 | 作用 |
+|---|---|
+| `MODE TREE` / `MODE TANK` | 切到圣诞树 / 鱼缸 |
+| `MODE` | 当前是哪个 |
+| `THEME AUTO` | 自动换色（默认） |
+| `THEME MULTI` / `ICE` / `GOLD` | 固定一种配色，自动换色关掉 |
+| `THEME` | 当前配色 |
+
+板上的 BOOT 键（GPIO0）：按住 1 秒切换鱼缸 / 圣诞树；在圣诞树模式下短按，换到下一套配色并固定。模式、配色和是否自动换色都存在 NVS 里，断电重启后保持。代码在 `tree.cpp`（画树）和 `mode_ctl.h`（按键消抖、长短按）。
 
 **编译**（Arduino CLI，esp32 核心 4.0.0，LovyanGFX 1.3.1）：
 
@@ -35,9 +48,19 @@ arduino-cli compile -b "esp32:esp32:esp32s3:FlashSize=4M,PSRAM=enabled,Partition
 
 **烧录**：现成固件在 [`artifacts/s3/`](artifacts/s3/)，校验值见 `SHA256SUMS`。板子自带 USB 串口，插上就能刷，不用按 BOOT。
 
+已经刷过这个固件、只是升级时，只写程序区，保存的设置（NVS）不动：
+
+```bash
+esptool --chip esp32s3 -p COM3 write-flash 0x10000 artifacts/s3/firmware.bin
+```
+
+第一次从原厂固件换过来时，写整个镜像（引导、分区表、程序）：
+
 ```bash
 esptool --chip esp32s3 -p COM3 write-flash 0x0 artifacts/s3/merged.bin
 ```
+
+`merged.bin` 中间的空隙填的是 0xFF，正好盖住 NVS（0x9000–0xE000），所以写它会清空 Wi-Fi 配置和已保存的模式。
 
 分区表和厂商固件一样（min_spiffs，双 OTA）。**刷之前先用 `esptool read-flash 0 0x400000 backup.bin` 备份整片 Flash**，原厂固件、账号绑定和 Wi-Fi 配置都在里面，想恢复时把它写回 `0x0` 即可。
 
