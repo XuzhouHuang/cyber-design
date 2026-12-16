@@ -15,6 +15,9 @@
 //   star      on top, a bright core with four long rays and four short ones
 //   snow      falling the whole height of the panel
 //   glow      a faint pool of light on the floor under the tree
+//   gifts     five wrapped boxes on the floor, solid, in front of the trunk
+//   fireworks once the tree is up, rockets rise and burst in the sky either
+//             side of it, in the theme's light colours
 //
 // Growing up: for the first GROW_T seconds the tree is squashed flat - a ring
 // of light on the floor - and rises to full height as the points appear from
@@ -41,6 +44,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
+const int N_FW = 3, N_SPARK = 40;        // fireworks at once, sparks in each
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -52,6 +56,28 @@ inline uint16_t qAng(float rad) { return (uint16_t)((int32_t)(rad * (65536.0f / 
 inline float hOf(const Pt& p) { return p.h * (1.0f / 65535.0f); }
 struct Flake { float x, y, vy, ph, b; };
 Flake snow[N_SNOW];
+
+// A firework: a rocket climbing to (bx, by), then a burst of sparks.
+struct Spark { float x, y, vx, vy; };
+struct Firework {
+  uint8_t state;       // 0 idle, 1 climbing, 2 burst
+  uint8_t ci;          // colour, from the theme's lights
+  float x, y, by, t;   // rocket position, burst height, seconds in this state
+  Spark sp[N_SPARK];
+};
+Firework fw[N_FW];
+float fwNext = 0.5f;   // seconds until the next launch
+const float FW_CLIMB = 0.6f, FW_LIFE = 1.7f, FW_DRAG = 1.4f, FW_GRAV = 14.0f;
+
+// Gifts: a box drawn face-on with a lid band, a darker side and a ribbon cross
+// with a bow, bottom-aligned on the floor.
+struct Gift { int16_t x, y, w, h; uint8_t ci; };
+const Gift GIFTS[] = {
+  { 16, 236, 24, 22, 0 }, { 40, 236, 18, 14, 1 },     // left
+  { 184, 236, 22, 20, 2 }, { 206, 236, 16, 11, 3 },   // right
+  { 128, 236, 16, 11, 4 },                            // in front of the trunk
+};
+const int N_GIFT = sizeof(GIFTS) / sizeof(GIFTS[0]);
 
 float tAll = 0.0f;     // seconds since treeStart(), drives the spin and twinkle
 float tGrow = 0.0f;    // seconds of growing done
@@ -65,20 +91,28 @@ struct Theme {
   RGB bau;             // baubles
   RGB glow;            // floor pool
   RGB star;
+  RGB box[5];          // gift wrapping
+  RGB ribbon[5];
 };
 const Theme THEMES[TT_COUNT] = {
   { "MULTI",
     { {20, 120, 40}, {35, 150, 30}, {15, 95, 55} },
     { {255, 50, 40}, {70, 255, 90}, {70, 130, 255}, {255, 205, 60} },
-    {235, 30, 45}, {50, 30, 70}, {255, 235, 170} },
+    {235, 30, 45}, {50, 30, 70}, {255, 235, 170},
+    { {200, 30, 40}, {40, 90, 200}, {30, 150, 60}, {130, 50, 170}, {220, 170, 40} },
+    { {250, 210, 80}, {240, 240, 240}, {230, 40, 50}, {250, 210, 80}, {200, 30, 40} } },
   { "ICE",
     { {40, 150, 170}, {70, 185, 200}, {30, 120, 160} },
     { {235, 245, 255}, {130, 200, 255}, {200, 230, 255}, {150, 220, 255} },
-    {190, 225, 255}, {30, 70, 130}, {240, 250, 255} },
+    {190, 225, 255}, {30, 70, 130}, {240, 250, 255},
+    { {220, 230, 245}, {70, 130, 210}, {150, 200, 235}, {40, 80, 160}, {190, 215, 240} },
+    { {120, 180, 255}, {240, 248, 255}, {240, 248, 255}, {200, 230, 255}, {60, 110, 200} } },
   { "GOLD",
     { {120, 140, 25}, {150, 150, 30}, {95, 120, 20} },
     { {255, 200, 60}, {255, 130, 25}, {255, 230, 120}, {255, 90, 20} },
-    {230, 60, 30}, {150, 75, 10}, {255, 225, 140} },
+    {230, 60, 30}, {150, 75, 10}, {255, 225, 140},
+    { {190, 30, 30}, {210, 150, 30}, {130, 60, 20}, {170, 40, 30}, {230, 190, 70} },
+    { {250, 215, 90}, {150, 30, 25}, {250, 215, 90}, {250, 215, 90}, {150, 30, 25} } },
 };
 
 inline float frand() { return (float)esp_random() / 4294967296.0f; }
@@ -95,13 +129,60 @@ inline void addPx(int x, int y, float r, float g, float b) {
 }
 
 // a bulb: full at the centre, a soft cross round it
+// a bulb: a 5x5 soft spot, full at the centre
 inline void addBulb(int x, int y, const RGB& c, float k) {
-  addPx(x, y, c.r * k, c.g * k, c.b * k);
-  const float e = 0.45f * k, d = 0.15f * k;
-  addPx(x - 1, y, c.r * e, c.g * e, c.b * e); addPx(x + 1, y, c.r * e, c.g * e, c.b * e);
-  addPx(x, y - 1, c.r * e, c.g * e, c.b * e); addPx(x, y + 1, c.r * e, c.g * e, c.b * e);
-  addPx(x - 1, y - 1, c.r * d, c.g * d, c.b * d); addPx(x + 1, y - 1, c.r * d, c.g * d, c.b * d);
-  addPx(x - 1, y + 1, c.r * d, c.g * d, c.b * d); addPx(x + 1, y + 1, c.r * d, c.g * d, c.b * d);
+  static const float W[5][5] = {
+    { 0.00f, 0.10f, 0.20f, 0.10f, 0.00f },
+    { 0.10f, 0.45f, 0.70f, 0.45f, 0.10f },
+    { 0.20f, 0.70f, 1.00f, 0.70f, 0.20f },
+    { 0.10f, 0.45f, 0.70f, 0.45f, 0.10f },
+    { 0.00f, 0.10f, 0.20f, 0.10f, 0.00f } };
+  for (int j = 0; j < 5; j++)
+    for (int i = 0; i < 5; i++) {
+      const float w = W[j][i] * k;
+      if (w > 0.0f) addPx(x + i - 2, y + j - 2, c.r * w, c.g * w, c.b * w);
+    }
+}
+
+inline uint16_t col565(const RGB& c, float k) {
+  const float r = c.r * k, g = c.g * k, b = c.b * k;
+  return rgb565(r > 255 ? 255 : (int)r, g > 255 ? 255 : (int)g, b > 255 ? 255 : (int)b);
+}
+
+// one gift, solid; a: 0..32 fade-in
+void drawGift(const Gift& G, const RGB& box, const RGB& rib, int a) {
+  if (a <= 0) return;
+  const int lid = G.h / 4 < 2 ? 2 : G.h / 4, side = G.w / 6 < 2 ? 2 : G.w / 6;
+  const int top = G.y - G.h;                                  // G.y is the floor
+  fb_rect_a(G.x, top, G.w, G.h, col565(box, 0.85f), a);                         // front
+  fb_rect_a(G.x + G.w - side, top, side, G.h, col565(box, 0.55f), a);           // side, in shadow
+  fb_rect_a(G.x - 1, top, G.w + 2, lid, col565(box, 1.10f), a);                 // lid, lit
+  const int rx = G.x + (G.w - side) / 2 - 1;
+  fb_rect_a(rx, top, 3, G.h, col565(rib, 1.0f), a);                             // ribbon, down
+  fb_rect_a(G.x, top + lid + (G.h - lid) / 2 - 1, G.w - side, 2, col565(rib, 0.9f), a);  // and across
+  const uint16_t bc = col565(rib, 1.15f);                                       // the bow
+  for (int d = 1; d <= 3; d++) {
+    px_blend(rx + 1 - d, top - 1 - (d > 1), bc, a); px_blend(rx + 1 + d, top - 1 - (d > 1), bc, a);
+  }
+  px_blend(rx + 1, top - 1, bc, a); px_blend(rx - 2, top - 3, bc, a); px_blend(rx + 4, top - 3, bc, a);
+}
+
+void launch(Firework& F) {
+  F.state = 1; F.t = 0.0f;
+  const bool left = esp_random() & 1;
+  F.x = left ? 48.0f + frand() * 34.0f : 158.0f + frand() * 34.0f;
+  F.y = 135.0f;
+  F.by = 40.0f + frand() * 36.0f;
+  F.ci = (uint8_t)(esp_random() % 4);
+}
+
+void burst(Firework& F) {
+  F.state = 2; F.t = 0.0f;
+  for (int i = 0; i < N_SPARK; i++) {
+    const float ang = (i + frand() * 0.6f) * (6.2832f / N_SPARK);
+    const float v = 34.0f + frand() * 16.0f;
+    F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
+  }
 }
 
 void resetSnow(Flake& f, bool anywhere) {
@@ -159,7 +240,11 @@ void treeInit() {
   treeStart();
 }
 
-void treeStart() { tAll = 0.0f; tGrow = 0.0f; }
+void treeStart() {
+  tAll = 0.0f; tGrow = 0.0f;
+  for (int i = 0; i < N_FW; i++) fw[i].state = 0;
+  fwNext = 0.5f;
+}
 
 float treeGrowth() { return clamp01(tGrow / GROW_T); }
 
@@ -167,6 +252,33 @@ void treeStep(float dt) {
   tAll += dt;
   tGrow += dt;
   if (tGrow > GROW_T) tGrow = GROW_T;
+  // fireworks, once the tree is up
+  if (treeGrowth() >= 1.0f) {
+    fwNext -= dt;
+    if (fwNext <= 0.0f) {
+      for (int i = 0; i < N_FW; i++)
+        if (fw[i].state == 0) { launch(fw[i]); break; }
+      fwNext = 0.6f + frand() * 1.0f;
+    }
+  }
+  const float drag = expf(-FW_DRAG * dt);
+  for (int i = 0; i < N_FW; i++) {
+    Firework& F = fw[i];
+    if (F.state == 1) {
+      F.t += dt;
+      const float q = clamp01(F.t / FW_CLIMB);
+      F.y = 135.0f + (F.by - 135.0f) * (1.0f - (1.0f - q) * (1.0f - q));   // slows as it tops out
+      if (q >= 1.0f) burst(F);
+    } else if (F.state == 2) {
+      F.t += dt;
+      for (int k = 0; k < N_SPARK; k++) {
+        Spark& p = F.sp[k];
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        p.vx *= drag; p.vy = p.vy * drag + FW_GRAV * dt;
+      }
+      if (F.t >= FW_LIFE) F.state = 0;
+    }
+  }
   for (int i = 0; i < N_SNOW; i++) {
     Flake& f = snow[i];
     f.y += f.vy * dt;
@@ -202,6 +314,29 @@ void treeDraw() {
     const Flake& f = snow[i];
     const int x = (int)(f.x + 3.0f * fsin(f.ph) + 0.5f);
     addPx(x, (int)f.y, f.b, f.b, f.b * 1.05f);
+  }
+
+  // fireworks, in the sky behind the tree
+  for (int i = 0; i < N_FW; i++) {
+    const Firework& F = fw[i];
+    const RGB& c = T.lit[F.ci];
+    if (F.state == 1) {                              // the rocket and its trail
+      for (int k = 0; k < 6; k++) {
+        const float kk = 0.9f * (1.0f - k / 6.0f);
+        addPx((int)F.x, (int)F.y + k * 2, 255 * kk, 230 * kk, 180 * kk);
+      }
+    } else if (F.state == 2) {
+      const float life = 1.0f - F.t / FW_LIFE;
+      const float k0 = (0.35f + 0.65f * life * life) * life * 1.9f;
+      for (int k = 0; k < N_SPARK; k++) {
+        const Spark& p = F.sp[k];
+        const float fl = (k * 7 + (int)(F.t * 30)) % 5 == 0 ? 1.4f : 1.0f;   // a crackle
+        const float kk = k0 * fl;
+        const int x = (int)p.x, y = (int)p.y;
+        addPx(x, y, c.r * kk + 40 * kk, c.g * kk + 40 * kk, c.b * kk + 40 * kk);
+        addPx(x - (p.vx > 0), y - (p.vy > 0), c.r * kk * 0.4f, c.g * kk * 0.4f, c.b * kk * 0.4f);
+      }
+    }
   }
 
   // the pool of light on the floor: a soft ellipse, faint, growing with the tree
@@ -287,6 +422,12 @@ void treeDraw() {
       addPx(sx + d, sy - d, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy + d, c.r * k, c.g * k, c.b * k);
     }
   }
+
+  // gifts last: they stand in front of the tree's foot; in during the second
+  // half of the growing
+  const int ga = (int)(32.0f * smooth((g - 0.5f) / 0.5f));
+  for (int i = 0; i < N_GIFT; i++)
+    drawGift(GIFTS[i], T.box[GIFTS[i].ci], T.ribbon[GIFTS[i].ci], ga);
 
   fbDirtyAll();
 }
