@@ -49,6 +49,8 @@
 #include "visitors.h"
 #include "fastmath.h"
 #include <Preferences.h>
+#include "tree.h"
+#include "mode_ctl.h"
 
 extern uint32_t tRestore[2], tSeg[2], tExtra[2];
 
@@ -87,6 +89,47 @@ static Preferences prefs;
 static SemaphoreHandle_t semFrame, semDone, semBand;   // see pusher()
 static const char* PREF_NS = "aqesp";
 static const char* PREF_KEY = "places";
+static const char* PREF_MODE = "mode";
+static const char* PREF_THEME = "theme";
+
+// What the panel shows: the tank, or the Christmas tree. Saved, so a reboot
+// comes back to the same one.
+static uint8_t gMode = MODE_TANK;
+static ButtonFSM gBoot;                 // GPIO0, the BOOT key: active low
+static const int PIN_BOOT = 0;
+
+static void saveByte(const char* key, uint8_t v) {
+  prefs.begin(PREF_NS, false);
+  prefs.putUChar(key, v);
+  prefs.end();
+}
+
+static void loadMode() {
+  uint8_t m = MODE_TANK, t = TT_MULTI;
+  if (prefs.begin(PREF_NS, true)) {
+    m = prefs.getUChar(PREF_MODE, MODE_TANK);
+    t = prefs.getUChar(PREF_THEME, TT_MULTI);
+    prefs.end();
+  }
+  gMode = clampMode(m);
+  treeSetTheme(clampTheme(t));
+}
+
+// Every change of mode goes through here. The tree draws the whole frame from
+// black; the tank only repaints the rows it touched, so on the way back every
+// row is marked to come back from the backdrop.
+static void setMode(uint8_t m) {
+  m = clampMode(m);
+  if (m == MODE_TREE) treeStart();
+  else fbDirtyAll();
+  gMode = m;
+  saveByte(PREF_MODE, m);
+}
+
+static void setTheme(uint8_t t) {
+  treeSetTheme(clampTheme(t));
+  saveByte(PREF_THEME, treeTheme());
+}
 
 static void loadPlaces() {
   if (!prefs.begin(PREF_NS, true)) return;       // nothing saved yet
@@ -112,7 +155,19 @@ static void showPlaces() {
 
 // EBI works but is not listed: it is the secret
 static void showHelp() {
-  Serial.print(R"(Aquarium Espresso (ESP32-C3)
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  Serial.print("Aquarium Espresso (ESP32-S3)\n");
+#else
+  Serial.print("Aquarium Espresso (ESP32-C3)\n");
+#endif
+  Serial.print(R"(
+Mode (saved):
+ MODE TREE     the Christmas tree
+ MODE TANK     the aquarium
+ MODE          which one is showing
+ THEME <name>  tree colours: MULTI ICE GOLD
+ THEME         which theme is set
+ BOOT key      short press: next theme (tree) / hold 1 s: switch mode
 
 Command:
  SET [SlotNum 1-5] [Species]
@@ -242,6 +297,30 @@ static void runCommand(char* line) {
                   (tSeg[0] + tSeg[1]) / 30000.0f, (tExtra[0] + tExtra[1]) / 30000.0f);
     xSemaphoreGive(semDone);
 #endif
+  } else if (!strcasecmp(tok[0], "MODE")) {
+    if (n == 1) {
+      Serial.println(gMode == MODE_TREE ? "MODE TREE" : "MODE TANK");
+    } else if (n == 2 && !strcasecmp(tok[1], "TREE")) {
+      setMode(MODE_TREE);
+      Serial.println("MODE TREE OK");
+    } else if (n == 2 && (!strcasecmp(tok[1], "TANK") || !strcasecmp(tok[1], "FISH"))) {
+      setMode(MODE_TANK);
+      Serial.println("MODE TANK OK");
+    } else {
+      Serial.println("ERROR: MODE TREE | MODE TANK");
+    }
+  } else if (!strcasecmp(tok[0], "THEME")) {
+    if (n == 1) {
+      Serial.printf("THEME %s\n", treeThemeName(treeTheme()));
+    } else {
+      const int t = (n == 2) ? treeThemeParse(tok[1]) : -1;
+      if (t < 0) {
+        Serial.println("ERROR: THEME MULTI | ICE | GOLD");
+      } else {
+        setTheme((uint8_t)t);
+        Serial.printf("THEME %s OK\n", treeThemeName(treeTheme()));
+      }
+    }
   } else if (!strcasecmp(tok[0], "REBOOT")) {
     Serial.println("rebooting");
     Serial.flush();
@@ -375,7 +454,11 @@ static void maskBorder() {
 void setup() {
   Serial.begin(115200);
   delay(200);
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  Serial.println("\npixel-aquarium / ESP32-S3 + ST7789");
+#else
   Serial.println("\npixel-aquarium / ESP32-C3 + ST7789");
+#endif
 
   fastMathInit();
 
@@ -418,6 +501,12 @@ void setup() {
 
   loadPlaces();
   makeSim(sim);
+  treeInit();
+  loadMode();
+  pinMode(PIN_BOOT, INPUT_PULLUP);
+  if (gMode == MODE_TREE) treeStart();
+  Serial.printf("mode %s, theme %s\n", gMode == MODE_TREE ? "TREE" : "TANK",
+                treeThemeName(treeTheme()));
   if (sim.ebiDay) {
     secretText.setColorDepth(16);
     secretText.setBuffer(FB, FB_W, FB_H, 16);
@@ -450,6 +539,40 @@ void loop() {
 #if FB_DUMP
   if (recLeft > 0) dt = REC_DT;
 #endif
+
+  // the BOOT key: hold it to switch, tap it for the tree's next colours
+  switch (gBoot.update(digitalRead(PIN_BOOT) == LOW, millis())) {
+    case 1:
+      if (gMode == MODE_TREE) {
+        setTheme((uint8_t)((treeTheme() + 1) % TT_COUNT));
+        Serial.printf("THEME %s OK\n", treeThemeName(treeTheme()));
+      }
+      break;
+    case 2:
+      setMode(gMode == MODE_TREE ? MODE_TANK : MODE_TREE);
+      Serial.println(gMode == MODE_TREE ? "MODE TREE OK" : "MODE TANK OK");
+      break;
+  }
+
+  if (gMode == MODE_TREE) {
+    // The tree repaints all of FB, so it waits for the whole frame to be out
+    // first. The bands are taken too, as the tank takes them, so the count is
+    // right again the moment the tank comes back.
+    for (int b = 0; b < BANDS; b++) xSemaphoreTake(semBand, portMAX_DELAY);
+    xSemaphoreTake(semDone, portMAX_DELAY);
+    treeDraw();
+    maskBorder();
+    xSemaphoreGive(semFrame);
+    pollConsole();
+    treeStep(dt);
+    frames++;
+    if (PERF_LOG && millis() - fpsT >= 5000) {
+      Serial.printf("tree %.1f fps\n", frames * 1000.0f / (millis() - fpsT));
+      fpsT = millis();
+      frames = 0;
+    }
+    return;
+  }
 
   autoTap -= dt;
   if (autoTap <= 0) {
