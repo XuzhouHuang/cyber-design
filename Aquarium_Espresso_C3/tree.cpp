@@ -39,7 +39,12 @@ const float TILT = 0.20f;      // look-down: screen y per unit of depth
 const float SPIN_T = 12.0f;    // seconds a turn
 const float GROW_T = 5.0f;     // seconds to grow up
 
+// the S3 has the RAM for a denser tree; the C3's .bss is ~4 KB short of it
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 const int N_FOL = 5600;
+#else
+const int N_FOL = 4000;
+#endif
 const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
@@ -477,12 +482,9 @@ void treeDraw() {
         const int x = (int)p.x, y = (int)p.y;
         if (y < 13 && (x < 13 || x >= FB_W - 13)) continue;   // keep the corners dark
         const float hr = cc.r * kk + 50 * kk, hg = cc.g * kk + 50 * kk, hb = cc.b * kk + 50 * kk;
-        addPx(x, y, hr, hg, hb);                     // a fine spark: one bright px
-        const float h = 0.22f;                       // and a faint glow round it
-        addPx(x - 1, y, hr * h, hg * h, hb * h); addPx(x + 1, y, hr * h, hg * h, hb * h);
-        addPx(x, y - 1, hr * h, hg * h, hb * h); addPx(x, y + 1, hr * h, hg * h, hb * h);
-        for (int j = 1; j <= 3; j++) {               // a short tail back along its path
-          const float tk = kk * (0.40f - 0.11f * j), back = 0.03f * j;
+        addPx(x, y, hr, hg, hb);                     // a fine spark: one bright px, no halo
+        for (int j = 1; j <= 2; j++) {               // a short, faint tail back along its path
+          const float tk = kk * (0.28f - 0.10f * j), back = 0.03f * j;
           addPx((int)(p.x - p.vx * back), (int)(p.y - p.vy * back), cc.r * tk, cc.g * tk, cc.b * tk);
         }
       }
