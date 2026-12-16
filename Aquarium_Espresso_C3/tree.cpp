@@ -44,7 +44,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
-const int N_FW = 2, N_SPARK = 400;   // one per side at most        // fireworks at once, sparks in each
+const int N_FW = 2, N_SPARK = 600;   // one per side at most        // fireworks at once, sparks in each
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -477,13 +477,12 @@ void treeDraw() {
         const int x = (int)p.x, y = (int)p.y;
         if (y < 13 && (x < 13 || x >= FB_W - 13)) continue;   // keep the corners dark
         const float hr = cc.r * kk + 50 * kk, hg = cc.g * kk + 50 * kk, hb = cc.b * kk + 50 * kk;
-        addPx(x, y, hr, hg, hb);                     // a soft 3x3 spark
-        addPx(x - 1, y, hr * 0.7f, hg * 0.7f, hb * 0.7f); addPx(x + 1, y, hr * 0.7f, hg * 0.7f, hb * 0.7f);
-        addPx(x, y - 1, hr * 0.7f, hg * 0.7f, hb * 0.7f); addPx(x, y + 1, hr * 0.7f, hg * 0.7f, hb * 0.7f);
-        addPx(x - 1, y - 1, hr * 0.3f, hg * 0.3f, hb * 0.3f); addPx(x + 1, y - 1, hr * 0.3f, hg * 0.3f, hb * 0.3f);
-        addPx(x - 1, y + 1, hr * 0.3f, hg * 0.3f, hb * 0.3f); addPx(x + 1, y + 1, hr * 0.3f, hg * 0.3f, hb * 0.3f);
+        addPx(x, y, hr, hg, hb);                     // a fine spark: one bright px
+        const float h = 0.22f;                       // and a faint glow round it
+        addPx(x - 1, y, hr * h, hg * h, hb * h); addPx(x + 1, y, hr * h, hg * h, hb * h);
+        addPx(x, y - 1, hr * h, hg * h, hb * h); addPx(x, y + 1, hr * h, hg * h, hb * h);
         for (int j = 1; j <= 3; j++) {               // a short tail back along its path
-          const float tk = kk * (0.55f - 0.14f * j), back = 0.03f * j;
+          const float tk = kk * (0.40f - 0.11f * j), back = 0.03f * j;
           addPx((int)(p.x - p.vx * back), (int)(p.y - p.vy * back), cc.r * tk, cc.g * tk, cc.b * tk);
         }
       }
