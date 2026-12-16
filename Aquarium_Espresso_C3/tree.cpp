@@ -1,0 +1,292 @@
+// ===========================================================================
+// tree.cpp — the Christmas tree mode (see tree.h).
+//
+// Everything is a point. The tree is a cone of points in cylindrical
+// coordinates (height h 0..1 from the floor, angle a, radius r), turned about
+// its own axis each frame and projected with a slight look-down, so the near
+// side sits a little lower than the far side and the floor ring reads as an
+// ellipse. Depth only dims: there is no occlusion, and with additive light the
+// dense middle of the tree glows on its own.
+//
+//   foliage   ~3000 green points, more of them low down (a cone has more
+//             surface there), most near the surface so the silhouette is sharp
+//   lights    two strings spiralling up, 110 bulbs each, twinkling
+//   baubles   40 points of solid colour on the surface
+//   star      on top, a bright core with four long rays and four short ones
+//   snow      falling the whole height of the panel
+//   glow      a faint pool of light on the floor under the tree
+//
+// Growing up: for the first GROW_T seconds the tree is squashed flat - a ring
+// of light on the floor - and rises to full height as the points appear from
+// the bottom up, the strings of lights winding up with them. The star comes on
+// last.
+// ===========================================================================
+#include "tree.h"
+#include "gfx.h"
+#include "fastmath.h"
+
+namespace {
+
+// --- geometry (panel pixels) ---------------------------------------------
+const float CX = 120.0f;       // the tree's axis
+const float BASE_Y = 212.0f;   // the floor under it
+const float TREE_H = 166.0f;   // floor to the tip
+const float R0 = 72.0f;        // radius at the floor
+const float TILT = 0.20f;      // look-down: screen y per unit of depth
+const float SPIN_T = 12.0f;    // seconds a turn
+const float GROW_T = 5.0f;     // seconds to grow up
+
+const int N_FOL = 3000;
+const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
+const float TURNS = 4.5f;     // turns each string makes, floor to tip
+const int N_BAU = 40;
+const int N_SNOW = 70;
+
+// 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
+// 1/65536ths, radius as a fraction of the cone's radius at that height
+struct Pt { uint16_t h, a; uint8_t rr, ci; };     // ci: colour index
+Pt fol[N_FOL], lit[N_LIT], bau[N_BAU];
+float litTw[N_LIT];                               // each bulb's twinkle phase
+inline uint16_t q16(float v) { v = v < 0 ? 0 : (v > 1 ? 1 : v); return (uint16_t)(v * 65535.0f + 0.5f); }
+inline uint16_t qAng(float rad) { return (uint16_t)((int32_t)(rad * (65536.0f / 6.2832f)) & 0xFFFF); }
+inline float hOf(const Pt& p) { return p.h * (1.0f / 65535.0f); }
+struct Flake { float x, y, vy, ph, b; };
+Flake snow[N_SNOW];
+
+float tAll = 0.0f;     // seconds since treeStart(), drives the spin and twinkle
+float tGrow = 0.0f;    // seconds of growing done
+uint8_t theme = TT_MULTI;
+
+struct RGB { float r, g, b; };
+struct Theme {
+  const char* name;
+  RGB fol[3];          // foliage tints
+  RGB lit[4];          // bulb colours, cycled along a string
+  RGB bau;             // baubles
+  RGB glow;            // floor pool
+  RGB star;
+};
+const Theme THEMES[TT_COUNT] = {
+  { "MULTI",
+    { {20, 120, 40}, {35, 150, 30}, {15, 95, 55} },
+    { {255, 50, 40}, {70, 255, 90}, {70, 130, 255}, {255, 205, 60} },
+    {235, 30, 45}, {50, 30, 70}, {255, 235, 170} },
+  { "ICE",
+    { {40, 150, 170}, {70, 185, 200}, {30, 120, 160} },
+    { {235, 245, 255}, {130, 200, 255}, {200, 230, 255}, {150, 220, 255} },
+    {190, 225, 255}, {30, 70, 130}, {240, 250, 255} },
+  { "GOLD",
+    { {120, 140, 25}, {150, 150, 30}, {95, 120, 20} },
+    { {255, 200, 60}, {255, 130, 25}, {255, 230, 120}, {255, 90, 20} },
+    {230, 60, 30}, {150, 75, 10}, {255, 225, 140} },
+};
+
+inline float frand() { return (float)esp_random() / 4294967296.0f; }
+inline float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+inline float smooth(float v) { v = clamp01(v); return v * v * (3 - 2 * v); }
+
+// additive, in 8-bit-per-channel units
+inline void addPx(int x, int y, float r, float g, float b) {
+  if ((unsigned)x >= (unsigned)FB_W || (unsigned)y >= (unsigned)FB_H) return;
+  const int r5 = (int)(r * (31.0f / 255.0f) + 0.5f);
+  const int g6 = (int)(g * (63.0f / 255.0f) + 0.5f);
+  const int b5 = (int)(b * (31.0f / 255.0f) + 0.5f);
+  if (r5 | g6 | b5) px_add(x, y, r5, g6, b5);
+}
+
+// a bulb: full at the centre, a soft cross round it
+inline void addBulb(int x, int y, const RGB& c, float k) {
+  addPx(x, y, c.r * k, c.g * k, c.b * k);
+  const float e = 0.45f * k, d = 0.15f * k;
+  addPx(x - 1, y, c.r * e, c.g * e, c.b * e); addPx(x + 1, y, c.r * e, c.g * e, c.b * e);
+  addPx(x, y - 1, c.r * e, c.g * e, c.b * e); addPx(x, y + 1, c.r * e, c.g * e, c.b * e);
+  addPx(x - 1, y - 1, c.r * d, c.g * d, c.b * d); addPx(x + 1, y - 1, c.r * d, c.g * d, c.b * d);
+  addPx(x - 1, y + 1, c.r * d, c.g * d, c.b * d); addPx(x + 1, y + 1, c.r * d, c.g * d, c.b * d);
+}
+
+void resetSnow(Flake& f, bool anywhere) {
+  f.x = frand() * FB_W;
+  f.y = anywhere ? frand() * FB_H : -2.0f;
+  f.vy = 6.0f + frand() * 9.0f;
+  f.ph = frand() * 6.2832f;
+  f.b = 50.0f + frand() * 90.0f;
+}
+
+// Where a point of the tree lands this frame. Returns false while it has not
+// grown in yet. k: brightness from depth, 0.35 far .. 1 near.
+struct Proj { int x, y; float k; };
+bool project(const Pt& p, float yaw, float g, float squash, Proj& o) {
+  const float h = hOf(p);
+  if (h > g) return false;
+  const float r = (1.0f - h) * R0 * (p.rr * (1.0f / 200.0f));
+  const float ang = p.a * (6.2832f / 65536.0f) + yaw;
+  const float x = r * fcos(ang), z = r * fsin(ang);        // z > 0: towards us
+  o.x = (int)(CX + x + 0.5f);
+  o.y = (int)(BASE_Y - h * TREE_H * squash + z * TILT + 0.5f);
+  o.k = 0.35f + 0.65f * (z / R0 * 0.5f + 0.5f);
+  return true;
+}
+
+}  // namespace
+
+void treeInit() {
+  for (int i = 0; i < N_FOL; i++) {
+    Pt& p = fol[i];
+    p.h = q16(1.0f - sqrtf(frand()));                   // density ~ (1 - h)
+    p.a = (uint16_t)(esp_random() & 0xFFFF);
+    // mostly near the surface, so the outline is crisp; some fill inside
+    p.rr = (uint8_t)(200.0f * (0.62f + 0.38f * sqrtf(sqrtf(frand()))));
+    p.ci = (uint8_t)(esp_random() % 3);
+  }
+  for (int s = 0; s < N_STR; s++)
+    for (int j = 0; j < PER_STR; j++) {
+      Pt& p = lit[s * PER_STR + j];
+      const float h = 0.03f + 0.90f * (j + 0.5f) / PER_STR;
+      p.h = q16(h);
+      p.a = qAng(h * TURNS * 6.2832f + s * (6.2832f / N_STR));
+      p.rr = 210;                                       // just outside the foliage
+      litTw[s * PER_STR + j] = frand() * 6.2832f;
+      p.ci = (uint8_t)((j + s) % 4);
+    }
+  for (int i = 0; i < N_BAU; i++) {
+    Pt& p = bau[i];
+    p.h = q16(0.06f + 0.80f * frand());
+    p.a = (uint16_t)(esp_random() & 0xFFFF);
+    p.rr = 196;
+    p.ci = 0;
+  }
+  for (int i = 0; i < N_SNOW; i++) resetSnow(snow[i], true);
+  treeStart();
+}
+
+void treeStart() { tAll = 0.0f; tGrow = 0.0f; }
+
+float treeGrowth() { return clamp01(tGrow / GROW_T); }
+
+void treeStep(float dt) {
+  tAll += dt;
+  tGrow += dt;
+  if (tGrow > GROW_T) tGrow = GROW_T;
+  for (int i = 0; i < N_SNOW; i++) {
+    Flake& f = snow[i];
+    f.y += f.vy * dt;
+    f.ph += dt * 1.3f;
+    if (f.y > FB_H + 2) resetSnow(f, false);
+  }
+}
+
+void treeSetTheme(uint8_t t) { theme = (t < TT_COUNT) ? t : TT_MULTI; }
+uint8_t treeTheme() { return theme; }
+const char* treeThemeName(uint8_t t) { return THEMES[t < TT_COUNT ? t : TT_MULTI].name; }
+
+int treeThemeParse(const char* s) {
+  if (!s) return -1;
+  for (int t = 0; t < TT_COUNT; t++)
+    if (!strcasecmp(s, THEMES[t].name)) return t;
+  return -1;
+}
+
+void treeDraw() {
+  memset(FB, 0, (size_t)FB_W * FB_H * sizeof(uint16_t));
+  const Theme& T = THEMES[theme];
+  const float g = treeGrowth();
+  // the tree rises out of a flat ring: squashed to 6% of its height at the
+  // start, full height at the end; the points come in from the bottom up a
+  // little ahead of it, so the ring is already lit when it starts to rise
+  const float squash = 0.06f + 0.94f * smooth(g);
+  const float reveal = fminf(1.0f, 0.08f + g * 1.05f);
+  const float yaw = tAll * (6.2832f / SPIN_T);
+
+  // snow, behind everything
+  for (int i = 0; i < N_SNOW; i++) {
+    const Flake& f = snow[i];
+    const int x = (int)(f.x + 3.0f * fsin(f.ph) + 0.5f);
+    addPx(x, (int)f.y, f.b, f.b, f.b * 1.05f);
+  }
+
+  // the pool of light on the floor: a soft ellipse, faint, growing with the tree
+  {
+    const float gr = 0.4f + 0.6f * g;
+    const float rx = R0 * 1.25f, ry = R0 * 1.25f * TILT * 1.6f;
+    for (int y = (int)(BASE_Y - ry); y <= (int)(BASE_Y + ry); y++)
+      for (int x = (int)(CX - rx); x <= (int)(CX + rx); x++) {
+        const float dx = (x - CX) / rx, dy = (y - BASE_Y) / ry;
+        const float q = 1.0f - (dx * dx + dy * dy);
+        if (q <= 0) continue;
+        const float k = q * q * 0.8f * gr;
+        addPx(x, y, T.glow.r * k, T.glow.g * k, T.glow.b * k);
+      }
+  }
+
+  Proj o;
+  // foliage
+  for (int i = 0; i < N_FOL; i++) {
+    if (!project(fol[i], yaw, reveal, squash, o)) continue;
+    const RGB& c = T.fol[fol[i].ci];
+    const float k = o.k * 0.85f;
+    addPx(o.x, o.y, c.r * k, c.g * k, c.b * k);
+  }
+  // baubles
+  for (int i = 0; i < N_BAU; i++) {
+    if (!project(bau[i], yaw, reveal, squash, o)) continue;
+    const float k = o.k * 0.9f;
+    addPx(o.x, o.y, T.bau.r * k, T.bau.g * k, T.bau.b * k);
+    addPx(o.x + 1, o.y, T.bau.r * k * 0.7f, T.bau.g * k * 0.7f, T.bau.b * k * 0.7f);
+    addPx(o.x, o.y + 1, T.bau.r * k * 0.7f, T.bau.g * k * 0.7f, T.bau.b * k * 0.7f);
+    addPx(o.x + 1, o.y + 1, T.bau.r * k * 0.5f, T.bau.g * k * 0.5f, T.bau.b * k * 0.5f);
+  }
+  // strings of lights. Between neighbouring bulbs on the near side runs a
+  // faint glowing wire, which is what makes them read as strings wound round
+  // the tree rather than lights dotted over it.
+  Proj prev; bool havePrev = false;
+  for (int i = 0; i < N_LIT; i++) {
+    if (i % PER_STR == 0) havePrev = false;             // a new string
+    if (!project(lit[i], yaw, reveal, squash, o)) { havePrev = false; continue; }
+    if (havePrev) {
+      const float kw = fminf(o.k, prev.k);
+      const float kd = (kw - 0.35f) / 0.65f;
+      if (kd > 0.35f) {
+        const RGB& wc = T.lit[lit[i].ci];
+        const float kk = 0.22f * kd * kd;
+        for (int q = 1; q < 4; q++) {
+          const int wx = prev.x + (o.x - prev.x) * q / 4, wy = prev.y + (o.y - prev.y) * q / 4;
+          addPx(wx, wy, wc.r * kk, wc.g * kk, wc.b * kk);
+        }
+      }
+    }
+    prev = o; havePrev = true;
+    const float tw = 0.60f + 0.40f * fsin(tAll * 3.1f + litTw[i]);
+    // the far side of a string is dimmed hard, so the near bands read as
+    // strings wound round the front rather than a scatter of dots
+    const float kd = (o.k - 0.35f) / 0.65f;
+    const float kb = (0.10f + 1.9f * kd * kd) * tw;
+    addBulb(o.x, o.y, T.lit[lit[i].ci], kb);
+    if (kd > 0.6f) addPx(o.x, o.y, 90.0f * kb, 90.0f * kb, 90.0f * kb);   // hot centre on the near side
+  }
+
+  // the star, last, once the tree has grown in
+  const float sk = smooth((g - 0.90f) / 0.10f);
+  if (sk > 0.0f) {
+    const int sx = (int)CX, sy = (int)(BASE_Y - TREE_H * squash) - 4;
+    const float pulse = sk * (0.85f + 0.15f * fsin(tAll * 2.2f));
+    const RGB& c = T.star;
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++) {
+        const float k = pulse * ((dx | dy) ? 0.75f : 1.0f);
+        addPx(sx + dx, sy + dy, c.r * k, c.g * k, c.b * k);
+      }
+    addPx(sx, sy, 255.0f * pulse, 255.0f * pulse, 255.0f * pulse);   // white-hot core
+    for (int d = 2; d <= 11; d++) {                     // long rays
+      const float k = pulse * 0.9f * (1.0f - (d - 2) / 10.0f);
+      addPx(sx + d, sy, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy, c.r * k, c.g * k, c.b * k);
+      addPx(sx, sy + d, c.r * k, c.g * k, c.b * k); addPx(sx, sy - d, c.r * k, c.g * k, c.b * k);
+    }
+    for (int d = 2; d <= 5; d++) {                      // short diagonal rays
+      const float k = pulse * 0.55f * (1.0f - (d - 2) / 4.0f);
+      addPx(sx + d, sy + d, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy - d, c.r * k, c.g * k, c.b * k);
+      addPx(sx + d, sy - d, c.r * k, c.g * k, c.b * k); addPx(sx - d, sy + d, c.r * k, c.g * k, c.b * k);
+    }
+  }
+
+  fbDirtyAll();
+}
