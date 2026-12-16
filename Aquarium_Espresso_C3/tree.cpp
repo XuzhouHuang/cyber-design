@@ -49,7 +49,7 @@ const int N_STR = 2, PER_STR = 110, N_LIT = N_STR * PER_STR;
 const float TURNS = 4.5f;     // turns each string makes, floor to tip
 const int N_BAU = 40;
 const int N_SNOW = 70;
-const int N_FW = 2, N_SPARK = 600;   // one per side at most        // fireworks at once, sparks in each
+const int N_FW = 2, N_SPARK = 600;   // fireworks at once (one per side), most sparks in one
 
 // 6 bytes a point, so ~3300 of them cost ~20KB of RAM: height and angle in
 // 1/65536ths, radius as a fraction of the cone's radius at that height
@@ -68,12 +68,14 @@ struct Firework {
   uint8_t state;       // 0 idle, 1 climbing, 2 burst
   uint8_t ci, ci2;     // colours, from the theme's lights (ci2 == ci: one colour)
   float x, y, by, t;   // rocket position, burst height, seconds in this state
+  float rad;           // how far the sparks fly out, px: 20-43, a new one each time
+  uint16_t n;          // sparks in this one: more in a big one
   Spark sp[N_SPARK];
 };
 Firework fw[N_FW];
 float fwNext = 0.5f;   // seconds until the next launch
 uint32_t fwLaunches = 0;   // counted, for the tests
-float fwLastX = 0.0f, fwLastY = 0.0f;   // the last one's aim, for the tests
+float fwLastX = 0.0f, fwLastY = 0.0f, fwLastR = 0.0f;   // the last one's aim and size, for the tests
 float fwPrevX[2] = {-99, -99}, fwPrevY[2] = {-99, -99};   // last aim on each side
 // slow: a 1 s climb, a burst that opens over ~1.5 s and hangs for 3.4 s
 const float FW_CLIMB = 1.0f, FW_LIFE = 3.4f, FW_DRAG = 0.85f, FW_GRAV = 6.0f;
@@ -276,32 +278,38 @@ void launch(Firework& F, bool left) {
   // anywhere in a wide patch of sky on that side, low or high, but never
   // within 30 px of where the last one on that side went off
   const int s = left ? 0 : 1;
+  // big and small: the radius is anything from 20 to 43 px, and the sparks go
+  // with it (~190 in the smallest, 600 in the biggest), so a small one is no
+  // sparser than a big one
+  F.rad = 20.0f + frand() * 23.0f;
+  F.n = (uint16_t)(N_SPARK * powf(F.rad / 43.0f, 1.5f));
+  if (F.n > N_SPARK) F.n = N_SPARK;
   float bestD = -1.0f, bx = left ? 40.0f : 200.0f, by = 80.0f;   // a safe spot if none fits
   for (int tries = 0; tries < 32 && bestD < 30.0f * 30.0f; tries++) {
     const float x = left ? 32.0f + frand() * 64.0f : 144.0f + frand() * 64.0f;
     const float y = 34.0f + frand() * 58.0f;
-    // and never over the star: a burst is ~40 px across its radius, the star ~17
-    const float sx = x - CX, sy = y - (BASE_Y - TREE_H - 5);
-    if (sx * sx + sy * sy < 58.0f * 58.0f) continue;
+    // and never over the star (~17 px across its rays)
+    const float sx = x - CX, sy = y - (BASE_Y - TREE_H - 5), keep = F.rad + 18.0f;
+    if (sx * sx + sy * sy < keep * keep) continue;
     const float dx = x - fwPrevX[s], dy = y - fwPrevY[s], d = dx * dx + dy * dy;
     if (d > bestD) { bestD = d; bx = x; by = y; }     // keep the farthest
   }
   F.x = bx; F.by = by;
   fwPrevX[s] = F.x; fwPrevY[s] = F.by;
   F.y = 135.0f;
-  fwLastX = F.x; fwLastY = F.by;
+  fwLastX = F.x; fwLastY = F.by; fwLastR = F.rad;
   F.ci = (uint8_t)(esp_random() % 4);
   F.ci2 = (esp_random() % 3 == 0) ? (uint8_t)((F.ci + 1 + esp_random() % 3) % 4) : F.ci;
 }
 
 void burst(Firework& F) {
   F.state = 2; F.t = 0.0f;
-  for (int i = 0; i < N_SPARK; i++) {
+  for (int i = 0; i < F.n; i++) {
     // random direction, and a speed that spreads the sparks evenly over the
     // disc they end up on (sqrt: as many per unit of area at the rim as at
-    // the middle), so the burst is a full ball ~40 px across its radius
+    // the middle), so the burst is a full ball F.rad across its radius
     const float ang = frand() * 6.2832f;
-    const float v = 34.0f * sqrtf(frand());   // v / drag: ~40 px out
+    const float v = F.rad * FW_DRAG * sqrtf(frand());   // v / drag = how far out
     F.sp[i] = { F.x, F.by, v * fcos(ang), v * fsin(ang) };
   }
 }
@@ -409,7 +417,7 @@ void treeStep(float dt) {
       if (q >= 1.0f) burst(F);
     } else if (F.state == 2) {
       F.t += dt;
-      for (int k = 0; k < N_SPARK; k++) {
+      for (int k = 0; k < F.n; k++) {
         Spark& p = F.sp[k];
         p.x += p.vx * dt; p.y += p.vy * dt;
         p.vx *= drag; p.vy = p.vy * drag + FW_GRAV * dt;
@@ -435,7 +443,7 @@ int treeFwActive(int side) {
   return n;
 }
 uint32_t treeFwLaunches() { return fwLaunches; }
-void treeFwLastBurst(float& x, float& y) { x = fwLastX; y = fwLastY; }
+void treeFwLastBurst(float& x, float& y, float& r) { x = fwLastX; y = fwLastY; r = fwLastR; }
 uint8_t treeTheme() { return theme; }
 const char* treeThemeName(uint8_t t) { return THEMES[t < TT_COUNT ? t : TT_MULTI].name; }
 
@@ -491,7 +499,7 @@ void treeDraw() {
           }
       }
       const RGB& c2 = T.lit[F.ci2];
-      for (int k = 0; k < N_SPARK; k++) {
+      for (int k = 0; k < F.n; k++) {
         const Spark& p = F.sp[k];
         const RGB& cc = (k & 1) ? c2 : c;
         const float fl = (k * 7 + (int)(F.t * 30)) % 5 == 0 ? 1.5f : 1.0f;   // a crackle

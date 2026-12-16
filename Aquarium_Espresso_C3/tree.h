@@ -25,7 +25,7 @@ bool        treeAuto();
 // 1 right), and how many have gone up since treeInit()
 int         treeFwActive(int side);
 uint32_t    treeFwLaunches();
-void        treeFwLastBurst(float& x, float& y);   // where the last one is aimed
+void        treeFwLastBurst(float& x, float& y, float& r);   // the last one's aim and radius
 const char* treeThemeName(uint8_t t);      // "MULTI" / "ICE" / "GOLD"
 int         treeThemeParse(const char* s); // case-insensitive; -1 if unknown
 float       treeGrowth();                  // 0..1
