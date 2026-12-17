@@ -1,4 +1,4 @@
-# 赛博鱼缸 · ESP32-C3 SuperMini + 25.4 mm 分光棱镜
+# 赛博鱼缸 · ESP32-S3 SuperMini + 25.4 mm 分光棱镜
 
 一块 4MB 的 ESP32-C3 SuperMini 驱动 1.54" 240×240 的 ST7789 屏，画面经一块 25.4 mm 胶合立方棱镜反射，鱼就悬浮在玻璃方块里。佩珀尔幻象（Pepper's ghost）的老把戏，只是把实物从舞台换成了屏幕。
 
