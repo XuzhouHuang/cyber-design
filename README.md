@@ -16,7 +16,7 @@
 | ESP32-C3 SuperMini | 1.54" ST7789，240×240 | 自己接线，见 [硬件：C3 SuperMini](#c3-supermini) |
 | 晶渔 v2（ESP32-S3） | 1.3" 7 针 ST7789，240×240 | 沿用厂商原接线，见 [硬件：晶渔 v2](#晶渔-v2esp32-s3) |
 
-基于 [mochimochi-man/Aquarium_Espresso_C3](https://github.com/mochimochi-man/Aquarium_Espresso_C3)（MIT）改造，上游原始文档在 [`docs/UPSTREAM.md`](docs/UPSTREAM.md)。
+基于 [mochimochi-man/Aquarium_Espresso_C3](https://github.com/mochimochi-man/Aquarium_Espresso_C3)（MIT）改造，上游原始文档在 [`docs/upstream/README.md`](docs/upstream/README.md)。
 
 **目录**
 
@@ -32,7 +32,7 @@
 
 纯黑底上的一缸鱼：每次开机按固定的几个"位置"随机抽鱼种，鱼会成群巡游、互相避让；水草带里常驻虾和蟹，海天使和水母各走各的，海马和章鱼隔一阵来串个门。
 
-![鱼种](docs/fish_sheet.png)
+![鱼种](docs/images/fish_sheet.png)
 
 ### 住户
 
@@ -45,7 +45,7 @@
 | **海马、章鱼**（稀客） | 隔 90~240 秒来一只，在中层待 45~110 秒再游走，两者永不同框 |
 | **造景** | 礁石、珊瑚、两只海葵 |
 
-![虾蟹](docs/critters.png) ![稀客](docs/visitors.png)
+![虾蟹](docs/images/critters.png) ![稀客](docs/images/visitors.png)
 
 ### 串口命令（115200）
 
@@ -91,7 +91,7 @@
 
 尺寸改过一次：先做 48px，上机后在一缸 24~32px 的鱼旁边像个手掌大的东西，遂降到 40px。降采样因此从硬编码的 2×2 换成通用的面积平均（96→40 不是整数比），flash 也从 54KB 降到 37.5KB。
 
-![海天使尺寸对比](docs/clione_scale.png)
+![海天使尺寸对比](docs/images/clione_scale.png)
 
 **手绘的那五种**走的是另一条路：`make_critters.py` 用 Pillow 在 10 倍画布上画矢量形状，再按 alpha 加权盒式降到实际尺寸 —— 跟照片 sprite 落在同一档柔度里。它们在 24px 上能读出来靠的是剪影和一个主色，所以挑物种时优先挑"轮廓不一样"的，而不是挑"好看"的。三条鱼进的是原来那五个位置的抽取池（`sim.cpp` 的 `MATE8` / `G9` / `MID7`），所以每缸的组合更多样，但鱼的总数不变（C3 每帧的预算就那么多）。
 
@@ -139,8 +139,8 @@
 ### 代码与设计
 
 - `tree.cpp` / `tree.h` —— 画树：粒子、灯、星、礼物、雪、烟花、配色渐变
-- 设计文档：[`docs/superpowers/specs/2026-12-16-christmas-tree-design.md`](docs/superpowers/specs/2026-12-16-christmas-tree-design.md)
-- 实现计划：[`docs/superpowers/plans/2026-12-16-christmas-tree.md`](docs/superpowers/plans/2026-12-16-christmas-tree.md)
+- 设计文档：[`docs/design/specs/2026-12-16-christmas-tree-design.md`](docs/design/specs/2026-12-16-christmas-tree-design.md)
+- 实现计划：[`docs/design/plans/2026-12-16-christmas-tree.md`](docs/design/plans/2026-12-16-christmas-tree.md)
 
 ---
 
@@ -192,7 +192,7 @@
 - **`merged.bin`** —— 单文件，烧到 `0x0`
 - `bootloader.bin` / `partitions.bin` / `firmware.bin` —— 分文件，见下方偏移
 
-仓库里 [`artifacts/`](artifacts/) 也放了一份现成的。本地编译：
+仓库里 [`artifacts/c3/`](artifacts/c3/) 也放了一份现成的。本地编译：
 
 ```bash
 pio run -e esp32c3
@@ -249,7 +249,7 @@ SuperMini 没有自动下载电路，如果报 `Failed to connect`：**按住 BO
 Arduino CLI，esp32 核心 4.0.0，LovyanGFX 1.3.1：
 
 ```bash
-arduino-cli compile -b "esp32:esp32:esp32s3:FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=hwcdc,CPUFreq=240,FlashMode=dio" Aquarium_Espresso_C3
+arduino-cli compile -b "esp32:esp32:esp32s3:FlashSize=4M,PSRAM=enabled,PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=hwcdc,CPUFreq=240,FlashMode=dio" firmware
 ```
 
 #### 烧录
@@ -275,6 +275,23 @@ esptool --chip esp32s3 -p COM3 write-flash 0x10000 artifacts/s3/firmware.bin
 分区表和厂商固件一样（min_spiffs，双 OTA）。
 
 ---
+
+## 目录结构
+
+```
+firmware/            固件源码（C3 和 S3 共用，按芯片自动切换）
+  firmware.ino       入口：串口命令、模式切换、主循环
+  tree.cpp           圣诞树
+  mode_ctl.h         模式、BOOT 键长短按
+  sim.cpp rig.cpp …  鱼缸：鱼群模拟、条带渲染、各种生物
+tools/               生成 *_art.h 的 Python 脚本（Pillow）
+artifacts/c3/        C3 SuperMini 现成固件
+artifacts/s3/        晶渔 v2 现成固件
+docs/images/         README 用的图
+docs/design/         圣诞树的设计文档和实现计划
+docs/upstream/       上游原始 README（中 / 英 / 日）
+platformio.ini       C3 的 PlatformIO 配置（CI 用它编译）
+```
 
 ## 可能遇到的问题
 

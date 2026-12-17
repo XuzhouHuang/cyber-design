@@ -8,7 +8,7 @@
 
 **Tech Stack:** Arduino-ESP32 4.0.0、LovyanGFX 1.3.1、arduino-cli；电脑端用 zig c++（`python -m ziglang c++`）和 Pillow。
 
-**Spec:** `docs/superpowers/specs/2026-12-16-christmas-tree-design.md`
+**Spec:** `docs/design/specs/2026-12-16-christmas-tree-design.md`
 
 ## Global Constraints
 
@@ -35,7 +35,7 @@
 ### Task 1: 圣诞树模块 `tree.cpp`
 
 **Files:**
-- Create: `Aquarium_Espresso_C3/tree.h`, `Aquarium_Espresso_C3/tree.cpp`
+- Create: `firmware/tree.h`, `firmware/tree.cpp`
 - Test: `D:\cyber\preview_host\tree_test.cpp`（不进仓库）, `D:\cyber\preview_host\tree_main.cpp`（生成 GIF）
 
 **Interfaces:**
@@ -91,8 +91,8 @@
 ### Task 2: 模式切换（串口、BOOT 键、NVS）
 
 **Files:**
-- Create: `Aquarium_Espresso_C3/mode_ctl.h`（纯逻辑，可以在电脑上测试）
-- Modify: `Aquarium_Espresso_C3/Aquarium_Espresso_C3.ino`（`runCommand`、`setup`、`loop`、`showHelp`）
+- Create: `firmware/mode_ctl.h`（纯逻辑，可以在电脑上测试）
+- Modify: `firmware/firmware.ino`（`runCommand`、`setup`、`loop`、`showHelp`）
 - Test: `D:\cyber\preview_host\mode_test.cpp`
 
 **Interfaces:**

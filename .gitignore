@@ -2,4 +2,5 @@
 .vscode/
 .DS_Store
 ._*
-Aquarium_Espresso_C3/build/
+firmware/build/
+.runid
